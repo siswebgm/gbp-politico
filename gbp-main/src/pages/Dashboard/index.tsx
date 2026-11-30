@@ -182,14 +182,14 @@ export function Dashboard() {
   }, [periodoSelecionado]);
 
   // Função para carregar aniversariantes
-  const loadAniversariantes = useCallback(async () => {
+  const loadAniversariantes = useCallback(async (silent = false) => {
     if (!company?.uid) {
       console.log('Company UID não disponível');
       return;
     }
 
     try {
-      setLoadingAniversariantes(true);
+      if (!silent) setLoadingAniversariantes(true);
       
       // Determine the year to filter based on periodoSelecionado
       let filterYear = new Date().getFullYear();
@@ -212,14 +212,18 @@ export function Dashboard() {
           eleitor_uf,
           categoria,
           mensagem_tipo,
-          mensagem_entregue,
           mensagem_comentario,
           mensagem_perdida,
           indicado,
           responsavel,
           nascimento,
           data_envio,
-          eleitor_uid
+          eleitor_uid,
+          status_whatsapp,
+          lote,
+          data_enviada,
+          data_entregue,
+          data_lida
         `)
         .eq('empresa_uid', company.uid)
         .not('data_envio', 'is', null)
@@ -267,7 +271,7 @@ export function Dashboard() {
     } catch (error) {
       console.error('Erro ao carregar aniversariantes:', error);
     } finally {
-      setLoadingAniversariantes(false);
+      if (!silent) setLoadingAniversariantes(false);
     }
   }, [company?.uid, estaNoPeridoSelecionado]);
 
@@ -275,6 +279,31 @@ export function Dashboard() {
   useEffect(() => {
     loadAniversariantes();
   }, [loadAniversariantes, periodoSelecionado]);
+
+  // Realtime: atualiza aniversariantes quando gbp_relatorio_niver mudar
+  useEffect(() => {
+    if (!company?.uid) return;
+
+    const channel = supabaseClient
+      .channel(`aniversariantes-${company.uid}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'gbp_relatorio_niver',
+          filter: `empresa_uid=eq.${company.uid}`,
+        },
+        () => {
+          loadAniversariantes(true);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabaseClient.removeChannel(channel);
+    };
+  }, [company?.uid, loadAniversariantes]);
 
   // Função para carregar os dados
   const loadDashboardData = useCallback(async () => {

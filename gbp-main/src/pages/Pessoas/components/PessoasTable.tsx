@@ -126,7 +126,7 @@ export function PessoasTable({
 
   if (isMobile) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-3 sm:space-y-4 sm:px-0">
         {isLoading ? (
           <div className="flex justify-center py-4">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500"></div>
@@ -141,7 +141,7 @@ export function PessoasTable({
               <div
                 key={eleitor.id}
                 onClick={() => onRowClick(eleitor)}
-                className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 border border-gray-100 dark:border-gray-700"
+                className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-3 sm:p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 border border-gray-100 dark:border-gray-700"
               >
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -253,18 +253,18 @@ export function PessoasTable({
                 cancelText="Cancelar"
               />
             )}
-            <div className="py-4 pb-20 sm:pb-8 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700" style={{ paddingBottom: 'calc(5rem + env(safe-area-inset-bottom, 2rem))' }}>
-              <div className="flex justify-center px-4">
-                <nav className="flex items-center gap-3" aria-label="Paginação">
+            <div className="py-2 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700" style={{ paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0.5rem))' }}>
+              <div className="flex justify-center">
+                <nav className="flex items-center gap-2" aria-label="Paginação">
                   <button
                     onClick={() => onPageChange?.(currentPage - 1)}
                     disabled={currentPage === 1}
-                    className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-transparent text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 focus:outline-none disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                    className="inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-transparent text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 focus:outline-none disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                   >
                     <span className="sr-only">Página anterior</span>
-                    <ChevronLeft className="h-6 w-6" />
+                    <ChevronLeft className="h-5 w-5 sm:h-6 sm:w-6" />
                   </button>
-                  <div className="inline-flex items-center justify-center min-w-[3rem] px-3 h-10 text-sm font-medium text-gray-500 dark:text-gray-400">
+                  <div className="inline-flex items-center justify-center min-w-[2.5rem] px-2 h-9 text-sm font-medium sm:min-w-[3rem] sm:px-3 sm:h-10 text-gray-500 dark:text-gray-400">
                     <span className="font-normal">Pág</span>
                     <span className="mx-1.5 font-semibold text-gray-700 dark:text-gray-300">{currentPage}</span>
                     <span className="font-normal">/</span>
@@ -273,10 +273,10 @@ export function PessoasTable({
                   <button
                     onClick={() => onPageChange?.(currentPage + 1)}
                     disabled={currentPage >= totalPages}
-                    className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-transparent text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 focus:outline-none disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                    className="inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-transparent text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700/50 focus:outline-none disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                   >
                     <span className="sr-only">Próxima página</span>
-                    <ChevronRight className="h-6 w-6" />
+                    <ChevronRight className="h-5 w-5 sm:h-6 sm:w-6" />
                   </button>
                 </nav>
               </div>
@@ -289,7 +289,7 @@ export function PessoasTable({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex-1 overflow-auto">
+      <div id="pessoas-table-scroll" className="flex-1 overflow-auto">
         <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           <thead className="bg-gray-50 dark:bg-gray-700">
             <tr>
@@ -532,8 +532,8 @@ export function PessoasTable({
           </tbody>
         </table>
       </div>
-      <div className="mt-auto py-4 pb-16 sm:pb-4 sticky bottom-0 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700">
-        <div className="flex justify-center mb-4 sm:mb-0">
+      <div className="mt-auto py-2 pb-4 sm:py-4 sm:pb-4 sticky bottom-0 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700">
+        <div className="flex justify-center mb-2 sm:mb-0">
           <nav className="flex items-center gap-2" aria-label="Paginação">
             <button
               onClick={() => onPageChange && onPageChange(1)}
@@ -551,7 +551,7 @@ export function PessoasTable({
               <span className="sr-only">Página anterior</span>
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <div className="inline-flex items-center justify-center min-w-[3rem] px-3 h-10 text-sm font-medium text-gray-500 dark:text-gray-400">
+            <div className="inline-flex items-center justify-center min-w-[2.5rem] px-2 h-9 text-sm font-medium sm:min-w-[3rem] sm:px-3 sm:h-10 text-gray-500 dark:text-gray-400">
               <span className="font-normal">Pág</span>
               <span className="mx-1.5 font-semibold text-gray-700 dark:text-gray-300">{currentPage}</span>
               <span className="font-normal">/</span>

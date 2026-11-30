@@ -1,9 +1,10 @@
 import { useNavigate, Link } from 'react-router-dom';
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import { useCompanyStore } from '../../store/useCompanyStore';
 import { ExportarModal } from './components/ExportarModal';
 import { FiltersModal } from './components/FiltersModal';
 import { PessoasTable } from './components/PessoasTable';
+import { DeleteConfirmationDialog } from '../../components/DeleteConfirmationDialog';
 import { useEleitores } from '../../hooks/useEleitores';
 import { useCategories } from '../../hooks/useCategories';
 import type { EleitorFilters } from '../../types/eleitor';
@@ -12,6 +13,7 @@ import { eleitorService } from '../../services/eleitorService';
 import { useAuth } from '../../providers/AuthProvider';
 import { CargoEnum } from '../../services/auth';
 import { useToast } from '../../hooks/useToast';
+import toast from 'react-hot-toast';
 import { 
   Filter, 
   Search, 
@@ -23,6 +25,7 @@ import {
   FileSpreadsheet,
   MoreVertical,
   Upload,
+  Trash2,
 } from 'lucide-react';
 import { InicialDropdown } from './components/InicialDropdown';
 import {
@@ -146,6 +149,7 @@ export function Pessoas() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize] = useState(15);
   const [isExportarModalOpen, setIsExportarModalOpen] = useState(false);
+  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [selectedEleitores, setSelectedEleitores] = useState<string[]>([]);
   const [selectAll, setSelectAll] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -159,20 +163,50 @@ export function Pessoas() {
   // Verifica se é visitante
   const isVisitante = user?.nivel_acesso === 'visitante';
 
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
-    };
+  // Persistência de filtros/página/busca por empresa (sessionStorage)
+  const storageKey = company?.uid ? `pessoas_state_${company.uid}` : null;
+  const [stateRestored, setStateRestored] = useState(false);
 
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-  
+  // Restaura estado salvo uma única vez quando a empresa estiver disponível
+  useEffect(() => {
+    if (!storageKey || stateRestored) return;
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.filters) {
+          setFilters(prev => ({ ...prev, ...parsed.filters }));
+        }
+        if (parsed.page) setCurrentPage(parsed.page);
+        if (parsed.searchTerm !== undefined) setSearchTerm(parsed.searchTerm);
+        if (parsed.periodFilter !== undefined) setPeriodFilter(parsed.periodFilter);
+      }
+    } catch (e) {
+      console.error('Erro ao restaurar estado de pessoas:', e);
+    }
+    setStateRestored(true);
+  }, [storageKey, stateRestored]);
+
+  // Salva estado sempre que algo mudar (após restauração inicial)
+  useEffect(() => {
+    if (!storageKey || !stateRestored) return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        filters,
+        page: currentPage,
+        searchTerm,
+        periodFilter
+      }));
+    } catch (e) {
+      console.error('Erro ao salvar estado de pessoas:', e);
+    }
+  }, [storageKey, stateRestored, filters, currentPage, searchTerm, periodFilter]);
+
   // Para visitantes, adiciona automaticamente o filtro de responsável
   // EXCETO quando há uma busca ativa (permite buscar eleitores de outros usuários)
   const effectiveFilters = useMemo(() => {
     const hasSearch = filters.nome && filters.nome.trim() !== '';
-    
+
     if (isVisitante && user?.uid && !hasSearch) {
       return {
         ...filters,
@@ -182,22 +216,59 @@ export function Pessoas() {
     return filters;
   }, [filters, isVisitante, user?.uid]);
 
-  const { 
-    eleitores, 
-    isLoading: isLoadingEleitores, 
+  const {
+    eleitores,
+    isLoading: isLoadingEleitores,
     error: eleitoresError,
-    total: totalEleitores 
-  } = useEleitores({ 
+    softDeleteEleitor,
+    total: totalEleitores
+  } = useEleitores({
     filters: effectiveFilters,
     page: currentPage,
-    pageSize 
+    pageSize
   });
+
+  // Restaura posição de scroll ao voltar do detalhe; acesso fresco vai ao topo
+  const scrollRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!storageKey || !stateRestored || scrollRestoredRef.current) return;
+    if (isLoadingEleitores) return;
+    scrollRestoredRef.current = true;
+    const saved = sessionStorage.getItem(`${storageKey}_scroll`);
+    sessionStorage.removeItem(`${storageKey}_scroll`);
+    requestAnimationFrame(() => {
+      const mainEl = document.querySelector('main');
+      const tableEl = document.getElementById('pessoas-table-scroll');
+      if (saved) {
+        try {
+          const { main, table } = JSON.parse(saved);
+          if (mainEl && main) mainEl.scrollTop = main;
+          if (tableEl && table) (tableEl as HTMLElement).scrollTop = table;
+        } catch {}
+      } else {
+        if (mainEl) mainEl.scrollTop = 0;
+        if (tableEl) (tableEl as HTMLElement).scrollTop = 0;
+      }
+    });
+  }, [storageKey, stateRestored, isLoadingEleitores]);
 
   const filteredEleitores = useMemo(() => {
     return eleitores || [];
   }, [eleitores]);
 
   // Handlers
+  // Corrige a página quando ela excede o total (ex.: após deletes ou restauração
+  // de sessionStorage) — evita erro 416 do Supabase
+  useEffect(() => {
+    if (isLoadingEleitores) return;
+    const totalPages = Math.ceil(totalEleitores / pageSize);
+    if (totalPages === 0) {
+      if (currentPage !== 1) setCurrentPage(1);
+    } else if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [isLoadingEleitores, totalEleitores, currentPage, pageSize]);
+
   const handlePageChange = useCallback((page: number) => {
     setCurrentPage(page);
   }, []);
@@ -250,10 +321,41 @@ export function Pessoas() {
     });
   }, []);
 
+  const handleBulkDelete = useCallback(async () => {
+    if (selectedEleitores.length === 0) return;
+    let successCount = 0;
+    let errorCount = 0;
+    for (const uid of selectedEleitores) {
+      try {
+        await softDeleteEleitor(uid);
+        successCount++;
+      } catch {
+        errorCount++;
+      }
+    }
+    setSelectedEleitores([]);
+    setSelectAll(false);
+    setIsBulkDeleteOpen(false);
+    if (errorCount === 0) {
+      toast.success(`${successCount} pessoa(s) excluída(s) com sucesso`);
+    } else {
+      toast.error(`${successCount} excluída(s), ${errorCount} com erro`);
+    }
+  }, [selectedEleitores, softDeleteEleitor, showToast]);
+
   const handleViewDetails = useCallback((eleitor: Eleitor) => {
     if (!eleitor?.uid) return;
-    navigate(`/app/pessoas/${eleitor.uid}`);
-  }, [navigate]);
+    // Salva posição de scroll antes de navegar
+    try {
+      const mainEl = document.querySelector('main');
+      const tableEl = document.getElementById('pessoas-table-scroll');
+      sessionStorage.setItem(`${storageKey || 'pessoas'}_scroll`, JSON.stringify({
+        main: mainEl?.scrollTop ?? 0,
+        table: (tableEl as HTMLElement | null)?.scrollTop ?? 0,
+      }));
+    } catch {}
+    navigate(`/app/pessoas/${eleitor.uid}`, { state: { fromPessoasList: true } });
+  }, [navigate, storageKey]);
 
   // Effects
   useEffect(() => {
@@ -351,14 +453,14 @@ export function Pessoas() {
   const hasActiveSearch = searchTerm.trim() !== '' || Object.values(filters).some(value => value && value !== '');
 
   return (
-    <div className="bg-gray-50 dark:bg-gray-900">
-      <div className="flex flex-col flex-1 overflow-hidden">
-        <div className="flex-1 overflow-y-auto">
-          <div className="pb-6">
+    <div className="bg-white dark:bg-gray-900 sm:bg-gray-50 h-full flex flex-col">
+      <div className="shrink-0">
+        <div className="contents">
+          <div className="pb-4 sm:pb-6">
             <div className="mx-auto sm:px-0 md:px-0">
               {/* Filtros e Ações */}
               <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm">
-                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-4">
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 p-3 sm:gap-4 sm:p-4">
                   {/* Título e Descrição */}
                   <div className="flex items-center gap-4">
                     {/* Botão Voltar */}
@@ -450,6 +552,18 @@ export function Pessoas() {
                               )}
                             </DropdownMenuItem>
                           )}
+                          {user?.nivel_acesso === 'admin' && selectedEleitores.length > 0 && (
+                            <DropdownMenuItem
+                              onSelect={() => setIsBulkDeleteOpen(true)}
+                              className="cursor-pointer gap-2 text-red-600 dark:text-red-400"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              Excluir
+                              <span className="ml-auto rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-800 dark:bg-red-900/50 dark:text-red-200">
+                                {selectedEleitores.length}
+                              </span>
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
@@ -460,7 +574,7 @@ export function Pessoas() {
 
               {/* Filtros Ativos */}
               {Object.values(filters).some(value => value) && (
-                <div className="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
+                <div className="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4 px-3 sm:px-4">
                   {renderFilterChips()}
                 </div>
               )}
@@ -470,8 +584,8 @@ export function Pessoas() {
       </div>
 
       {/* Conteúdo principal */}
-      <div className="w-full h-full">
-        <div className="mb-6 px-4">
+      <div className="flex-1 min-h-0 flex flex-col w-full">
+        <div className="mb-4 px-3 sm:mb-6 sm:px-4 shrink-0">
           <div className="flex-1 flex items-center gap-2">
             <div className="relative flex-1">
               <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
@@ -533,7 +647,7 @@ export function Pessoas() {
           </div>
         </div>
 
-        <div className="flex-1 h-[calc(100%-6rem)]">
+        <div className="flex-1 min-h-0 px-3 sm:px-0">
           <PessoasTable
             eleitores={eleitores || []}
             isLoading={isLoadingEleitores}
@@ -548,7 +662,7 @@ export function Pessoas() {
             onPageChange={handlePageChange}
             currentPage={currentPage}
             totalPages={Math.ceil(totalEleitores / pageSize)}
-            isPaginationDisabled={user?.nivel_acesso !== 'admin'}
+            isPaginationDisabled={user?.nivel_acesso === 'visitante'}
           />
 
           <FiltersModal
@@ -566,8 +680,16 @@ export function Pessoas() {
           filters={effectiveFilters}
           />
 
+          <DeleteConfirmationDialog
+            isOpen={isBulkDeleteOpen}
+            onClose={() => setIsBulkDeleteOpen(false)}
+            onConfirm={handleBulkDelete}
+            title="Mover para Deletados"
+            description={`Você está prestes a mover ${selectedEleitores.length} pessoa(s) para a lista de deletados. Esta ação pode ser revertida depois.`}
+          />
+
           {/* Botão flutuante para novo atendimento (apenas mobile) */}
-          <div className="fixed bottom-6 right-6 md:hidden">
+          <div className="hidden">
             <button
               onClick={() => navigate('/app/pessoas/novo')}
               className="w-14 h-14 bg-primary-600 hover:bg-primary-700 text-white rounded-full shadow-lg flex items-center justify-center transition-colors duration-200"
@@ -577,7 +699,7 @@ export function Pessoas() {
           </div>
 
           {/* Botão flutuante para mobile */}
-          <div className="fixed bottom-6 right-6 flex flex-col items-end sm:hidden">
+          <div className="fixed bottom-4 right-4 md:bottom-6 md:right-6 md:hidden flex flex-col items-end">
             {isMobileMenuOpen && (
               <div className="flex flex-col gap-3 mb-3 animate-slide-up">
 

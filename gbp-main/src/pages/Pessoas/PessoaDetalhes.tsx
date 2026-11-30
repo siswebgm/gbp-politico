@@ -1008,7 +1008,9 @@ export const PessoaDetalhes: FC = () => {
 
   // 6. Handlers
   const handleBack = () => {
-    if (location.state?.fromAttendanceList) {
+    if (location.state?.fromPessoasList) {
+      navigate(-1);
+    } else if (location.state?.fromAttendanceList) {
       navigate('/app/atendimentos');
     } else {
       navigate('/app/pessoas');
@@ -2000,8 +2002,8 @@ export const PessoaDetalhes: FC = () => {
 
   // 8. Renderização principal
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 pb-20 md:pb-8">
-      <div className="w-full p-2 sm:p-4 lg:p-6">
+    <div className="h-full bg-gray-50 dark:bg-gray-900 flex flex-col">
+      <div className="flex-1 min-h-0 w-full p-2 sm:p-4 lg:p-6 overflow-y-auto">
         {/* Componente de impressão */}
         <div className="print-content" style={{ display: 'none' }}>
           <div style={{ padding: '10px', fontFamily: 'Arial, sans-serif', width: '100%', margin: '0 auto' }}>
@@ -2141,7 +2143,7 @@ export const PessoaDetalhes: FC = () => {
                       className="hidden md:inline-flex items-center justify-center px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors"
                     >
                       <FileText className="w-4 h-4 mr-2" />
-                      Baixar PDF
+                      PDF
                     </button>
                   </div>
                 </div>
@@ -2576,7 +2578,7 @@ export const PessoaDetalhes: FC = () => {
                         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto" />
                       </div>
                     ) : atendimentos.length === 0 ? (
-                      <div className="p-8 text-center">
+                      <div className="p-8 text-center bg-white dark:bg-gray-800 rounded-lg">
                         <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-indigo-100 dark:bg-indigo-900">
                           <MessageCircle className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
                         </div>

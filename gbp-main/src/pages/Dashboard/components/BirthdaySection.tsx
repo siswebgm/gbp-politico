@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Gift, ChevronLeft, ChevronRight, ChevronUp, Download, MessageSquare, X } from 'lucide-react';
+import { Gift, ChevronLeft, ChevronRight, ChevronUp, Download, Eye, X, Clock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../../providers/AuthProvider';
 import ExcelJS from 'exceljs';
@@ -16,13 +16,17 @@ interface BirthdayPerson {
   eleitor_uf: string | null;
   categoria: string | null;
   mensagem_tipo: string | null;
-  mensagem_entregue: string | null;
   mensagem_comentario: string | null;
   mensagem_perdida: string | null;
   indicado: string | null;
   responsavel: string | null;
   nascimento: string | null;
   data_envio: string | null;
+  status_whatsapp: string | null;
+  lote: number | null;
+  data_enviada: string | null;
+  data_entregue: string | null;
+  data_lida: string | null;
 }
 
 interface BirthdaySectionProps {
@@ -43,8 +47,28 @@ export function BirthdaySection({
 
   const [currentPage, setCurrentPage] = useState(1);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc'); 
-  const [selectedComentario, setSelectedComentario] = useState<{ nome: string; comentario: string } | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>('todos');
+  const [selectedPessoa, setSelectedPessoa] = useState<BirthdayPerson | null>(null);
+  const [categoriasMap, setCategoriasMap] = useState<Record<string, string>>({});
   const itemsPerPage = 7;
+
+  // Carrega mapa uid -> nome das categorias para o modal
+  useEffect(() => {
+    const fetchCategorias = async () => {
+      const { data } = await supabaseClient
+        .from('gbp_categorias')
+        .select('uid, nome');
+      if (data) {
+        setCategoriasMap(
+          data.reduce((acc, cat) => {
+            if (cat.uid) acc[cat.uid] = cat.nome || cat.uid;
+            return acc;
+          }, {} as Record<string, string>)
+        );
+      }
+    };
+    fetchCategorias();
+  }, []);
 
   // Generate year options (from 2022 to current year)
   const currentYear = new Date().getFullYear();
@@ -62,8 +86,6 @@ export function BirthdaySection({
     return currentYear.toString();
   };
   
-  const [yearInput, setYearInput] = useState(getYearFromPeriodo());
-
   // Se não for admin, força o período para 'dia'
   useEffect(() => {
     if (!isAdmin && periodoSelecionado !== 'dia') {
@@ -71,22 +93,79 @@ export function BirthdaySection({
     }
   }, [isAdmin, periodoSelecionado, onPeriodoChange]);
 
-  // Sync year input when periodoSelecionado changes
-  useEffect(() => {
-    setYearInput(getYearFromPeriodo());
-  }, [periodoSelecionado]);
-
-  // Handle year change
-  const handleYearChange = (year: string) => {
-    setYearInput(year);
-    onPeriodoChange(`ano_${year}`);
+  // Normaliza status_whatsapp para um dos 4 status oficiais
+  const getStatusWA = (status: string | null): 'lida' | 'entregue' | 'enviada' | 'pendente' | 'nao_enviado' => {
+    const s = (status || '').toLowerCase().trim();
+    if (s === 'lida' || s === 'read') return 'lida';
+    if (s === 'entregue' || s === 'delivered') return 'entregue';
+    if (s === 'enviada' || s === 'sent' || s === 'server_ack' || s === 'device_ack') return 'enviada';
+    if (s === 'pendente' || s === 'pending') return 'pendente';
+    return 'nao_enviado';
   };
 
-  // Ordenar aniversariantes
+  const STATUS_WA_CONFIG = {
+    lida: {
+      label: 'Lida',
+      badge: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300',
+      dot: 'bg-green-500',
+      row: 'bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/30',
+      text: 'text-green-700 dark:text-green-400',
+      stat: 'bg-green-500',
+      rank: 4,
+      border: 'border-green-400 dark:border-green-500',
+      bgSoft: 'bg-green-50 dark:bg-green-900/20',
+    },
+    entregue: {
+      label: 'Entregue',
+      badge: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300',
+      dot: 'bg-purple-500',
+      row: 'bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/30',
+      text: 'text-purple-700 dark:text-purple-400',
+      stat: 'bg-purple-500',
+      rank: 3,
+      border: 'border-purple-400 dark:border-purple-500',
+      bgSoft: 'bg-purple-50 dark:bg-purple-900/20',
+    },
+    enviada: {
+      label: 'Enviada',
+      badge: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300',
+      dot: 'bg-orange-500',
+      row: 'bg-orange-50 dark:bg-orange-900/20 hover:bg-orange-100 dark:hover:bg-orange-900/30',
+      text: 'text-orange-700 dark:text-orange-400',
+      stat: 'bg-orange-500',
+      rank: 2,
+      border: 'border-orange-400 dark:border-orange-500',
+      bgSoft: 'bg-orange-50 dark:bg-orange-900/20',
+    },
+    pendente: {
+      label: 'Pendente',
+      badge: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300',
+      dot: 'bg-amber-500',
+      row: 'bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/30',
+      text: 'text-amber-700 dark:text-amber-400',
+      stat: 'bg-amber-500',
+      rank: 1,
+      border: 'border-amber-400 dark:border-amber-500',
+      bgSoft: 'bg-amber-50 dark:bg-amber-900/20',
+    },
+    nao_enviado: {
+      label: 'Não enviado',
+      badge: 'bg-red-200 text-red-800 dark:bg-red-900/50 dark:text-red-200',
+      dot: 'bg-red-600',
+      row: 'bg-red-100 dark:bg-red-900/30 hover:bg-red-200 dark:hover:bg-red-900/40',
+      text: 'text-red-800 dark:text-red-300',
+      stat: 'bg-red-600',
+      rank: 0,
+      border: 'border-red-400 dark:border-red-500',
+      bgSoft: 'bg-red-50 dark:bg-red-900/20',
+    },
+  } as const;
+
+  // Ordenar aniversariantes por status_whatsapp (lida > entregue > enviada > não enviado)
   const sortedAniversariantes = [...aniversariantes].sort((a, b) => {
-    const statusA = a.mensagem_entregue?.toLowerCase() === 'sim' ? 1 : 0;
-    const statusB = b.mensagem_entregue?.toLowerCase() === 'sim' ? 1 : 0;
-    return sortOrder === 'asc' ? statusB - statusA : statusA - statusB; 
+    const rankA = STATUS_WA_CONFIG[getStatusWA(a.status_whatsapp)].rank;
+    const rankB = STATUS_WA_CONFIG[getStatusWA(b.status_whatsapp)].rank;
+    return sortOrder === 'asc' ? rankA - rankB : rankB - rankA; 
   });
 
   // Função para exportar aniversariantes para Excel
@@ -135,7 +214,10 @@ export function BirthdaySection({
         { header: 'Idade', key: 'idade', width: 8 },
         { header: 'Cidade', key: 'cidade', width: 20 },
         { header: 'Bairro', key: 'bairro', width: 20 },
-        { header: 'Mensagem Entregue', key: 'mensagem_entregue', width: 15 },
+        { header: 'Status WhatsApp', key: 'status_whatsapp', width: 15 },
+        { header: 'Data Enviada', key: 'data_enviada', width: 18 },
+        { header: 'Data Entregue', key: 'data_entregue', width: 18 },
+        { header: 'Data Lida', key: 'data_lida', width: 18 },
         { header: 'Categoria', key: 'categoria', width: 15 }
       ];
 
@@ -151,7 +233,10 @@ export function BirthdaySection({
           idade: idade !== null ? idade : '-',
           cidade: pessoa.eleitor_cidade || '',
           bairro: pessoa.eleitor_bairro || '',
-          mensagem_entregue: pessoa.mensagem_entregue || '-',
+          status_whatsapp: STATUS_WA_CONFIG[getStatusWA(pessoa.status_whatsapp)].label,
+          data_enviada: formatDateTime(pessoa.data_enviada) || '-',
+          data_entregue: formatDateTime(pessoa.data_entregue) || '-',
+          data_lida: formatDateTime(pessoa.data_lida) || '-',
           categoria: categoriaNome
         });
       });
@@ -179,30 +264,23 @@ export function BirthdaySection({
     }
   };
 
-  const totalPages = Math.ceil(sortedAniversariantes.length / itemsPerPage);
-  
-  // Calcular totais e porcentagens
-  const totais = sortedAniversariantes.reduce((acc, pessoa) => {
-    const status = pessoa.mensagem_entregue?.toLowerCase();
-    if (status === 'sim') {
-      acc.entregues++;
-    } else if (status === 'não' || status === 'nao') {
-      acc.naoEntregues++;
-    } else if (status === 'erro') {
-      acc.erros++;
-    } else {
-      acc.pendentes++;
-    }
-    return acc;
-  }, { entregues: 0, naoEntregues: 0, pendentes: 0, erros: 0 });
+  // Filtrar por status_whatsapp quando um filtro específico estiver ativo
+  const filteredAniversariantes = statusFilter === 'todos'
+    ? sortedAniversariantes
+    : sortedAniversariantes.filter(p => getStatusWA(p.status_whatsapp) === statusFilter);
 
-  const total = totais.entregues + totais.naoEntregues + totais.pendentes + totais.erros;
-  const porcentagens = {
-    entregues: total > 0 ? ((totais.entregues / total) * 100).toFixed(1) : '0',
-    naoEntregues: total > 0 ? ((totais.naoEntregues / total) * 100).toFixed(1) : '0',
-    pendentes: total > 0 ? ((totais.pendentes / total) * 100).toFixed(1) : '0',
-    erros: total > 0 ? ((totais.erros / total) * 100).toFixed(1) : '0'
-  };
+  // Resetar página ao trocar filtro
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter]);
+
+  const totalPages = Math.ceil(filteredAniversariantes.length / itemsPerPage);
+  
+  // Calcular totais e porcentagens por status_whatsapp
+  const totais = sortedAniversariantes.reduce((acc, pessoa) => {
+    acc[getStatusWA(pessoa.status_whatsapp)]++;
+    return acc;
+  }, { lida: 0, entregue: 0, enviada: 0, pendente: 0, nao_enviado: 0 });
 
   const formatDate = (dateString: string | null | undefined) => {
     if (!dateString) return 'Data inválida';
@@ -241,6 +319,23 @@ export function BirthdaySection({
     }
   };
 
+  const formatDateTime = (dateString: string | null | undefined) => {
+    if (!dateString) return null;
+    try {
+      const date = new Date(dateString);
+      if (isNaN(date.getTime())) return null;
+      return date.toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const formatNome = (nomeCompleto: string) => {
     const partes = nomeCompleto.split(' ');
     if (partes.length >= 2) {
@@ -258,13 +353,13 @@ export function BirthdaySection({
     return `https://wa.me/${fullPhone}`;
   };
 
-  const paginatedData = sortedAniversariantes.slice(
+  const paginatedData = filteredAniversariantes.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage
   );
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-4 pb-2">
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow-md border-l-4 border-l-pink-400">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between p-4 gap-2">
           <div className="min-w-0">
@@ -279,56 +374,34 @@ export function BirthdaySection({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-shrink-0">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-7 px-2 text-xs font-medium border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer outline-none flex-1 sm:flex-none min-w-0"
+              title="Filtrar por status"
+            >
+              <option value="todos">Todos os status</option>
+              <option value="lida">Lida</option>
+              <option value="entregue">Entregue</option>
+              <option value="enviada">Enviada</option>
+              <option value="pendente">Pendente</option>
+              <option value="nao_enviado">Não enviado</option>
+            </select>
             {isAdmin && (
-              <div className="flex rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden text-xs flex-shrink-0">
-                <button
-                  onClick={() => onPeriodoChange('dia')}
-                  className={`px-2.5 py-1.5 font-medium whitespace-nowrap transition-colors ${
-                    periodoSelecionado === 'dia'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  Hoje
-                </button>
-                <button
-                  onClick={() => onPeriodoChange('ultimos7dias')}
-                  className={`px-2.5 py-1.5 font-medium whitespace-nowrap border-l border-gray-200 dark:border-gray-700 transition-colors ${
-                    periodoSelecionado === 'ultimos7dias'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  7 dias
-                </button>
-                <button
-                  onClick={() => onPeriodoChange('mes')}
-                  className={`px-2.5 py-1.5 font-medium whitespace-nowrap border-l border-gray-200 dark:border-gray-700 transition-colors ${
-                    periodoSelecionado === 'mes'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  Mês
-                </button>
-                <select
-                  value={periodoSelecionado.startsWith('ano_') ? yearInput : ''}
-                  onChange={(e) => handleYearChange(e.target.value)}
-                  className={`px-2 py-1.5 font-medium border-l border-gray-200 dark:border-gray-700 outline-none cursor-pointer transition-colors text-xs ${
-                    periodoSelecionado.startsWith('ano_')
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700'
-                  }`}
-                >
-                  <option value="" disabled>{periodoSelecionado.startsWith('ano_') ? yearInput : 'Ano'}</option>
-                  {yearOptions.map(year => (
-                    <option key={year} value={year} className="bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300">
-                      {year}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select
+                value={periodoSelecionado}
+                onChange={(e) => onPeriodoChange(e.target.value)}
+                className="h-7 px-2 text-xs font-medium border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer outline-none flex-1 sm:flex-none min-w-0"
+                title="Filtrar por período"
+              >
+                <option value="dia">Hoje</option>
+                <option value="ultimos7dias">7 dias</option>
+                <option value="mes">Mês</option>
+                {yearOptions.map(year => (
+                  <option key={year} value={`ano_${year}`}>Ano {year}</option>
+                ))}
+              </select>
             )}
             {isAdmin && (
               <button
@@ -344,23 +417,19 @@ export function BirthdaySection({
         </div>
 
         <div className="px-4 py-2 border-t border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700">
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-center sm:justify-start gap-x-4 gap-y-1.5 sm:gap-x-6">
-            {[
-              { label: 'Sim', count: totais.entregues, pct: porcentagens.entregues, cor: 'bg-green-500' },
-              { label: 'Não', count: totais.naoEntregues, pct: porcentagens.naoEntregues, cor: 'bg-red-500' },
-              { label: 'Pend.', count: totais.pendentes, pct: porcentagens.pendentes, cor: 'bg-yellow-500' },
-              { label: 'Erro', count: totais.erros, pct: porcentagens.erros, cor: 'bg-orange-500' },
-            ].map((s) => (
-              <div key={s.label} className="flex flex-col items-center leading-tight flex-1 min-w-0">
-                <div className="flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-                  <div className={`w-2 h-2 rounded-full ${s.cor} flex-shrink-0`}></div>
-                  <span>{s.label}</span>
+          <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-x-4 gap-y-1.5 sm:gap-x-6">
+            {(['lida', 'entregue', 'enviada', 'pendente', 'nao_enviado'] as const).map((key) => {
+              const cfg = STATUS_WA_CONFIG[key];
+              return (
+                <div key={key} className="flex items-center gap-1.5 text-xs leading-tight min-w-0">
+                  <div className={`w-2 h-2 rounded-full ${cfg.stat} flex-shrink-0`}></div>
+                  <span className="text-gray-500 dark:text-gray-400 truncate">{cfg.label}</span>
+                  <span className="font-semibold text-gray-800 dark:text-gray-200 whitespace-nowrap">
+                    {totais[key]}
+                  </span>
                 </div>
-                <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 whitespace-nowrap">
-                  {s.count} <span className="font-normal text-gray-400">({s.pct}%)</span>
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -415,13 +484,14 @@ export function BirthdaySection({
                       const walk = (x - startX) * 2;
                       el.scrollLeft = scrollLeft - walk;
                     }
-                  }, { passive: false });
+                  }, { passive: false });115
                 }
               }}
             >
-              <table style={{ minWidth: '900px', width: '100%', borderCollapse: 'collapse', userSelect: 'none' }}>
+              <table style={{ minWidth: '700px', width: '100%', borderCollapse: 'collapse', userSelect: 'none' }}>
                 <thead>
                   <tr className="bg-gray-50 dark:bg-gray-700 border-b border-gray-200 dark:border-gray-600">
+                    <th className="px-4 py-3 text-center text-sm font-medium text-gray-500 dark:text-gray-300 w-12"></th>
                     <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 dark:text-gray-300">Nome</th>
                     <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 dark:text-gray-300">WhatsApp</th>
                     <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 dark:text-gray-300">
@@ -434,7 +504,7 @@ export function BirthdaySection({
                       title="Clique para ordenar"
                     >
                       <div className="flex items-center gap-1">
-                        <span>Entregue</span>
+                        <span>Status</span>
                         <ChevronUp 
                           className={`w-4 h-4 transition-transform ${
                             sortOrder === 'desc' ? '' : 'transform rotate-180'
@@ -442,46 +512,42 @@ export function BirthdaySection({
                         />
                       </div>
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 dark:text-gray-300">Comentário</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                  {paginatedData.map((pessoa) => (
+                  {paginatedData.map((pessoa) => {
+                    const statusKey = getStatusWA(pessoa.status_whatsapp);
+                    const cfg = STATUS_WA_CONFIG[statusKey];
+                    return (
                     <tr 
                       key={pessoa.uid}
-                      className={`${
-                        pessoa.mensagem_entregue?.toLowerCase() === 'sim'
-                          ? 'bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/30'
-                          : pessoa.mensagem_entregue?.toLowerCase() === 'não' || pessoa.mensagem_entregue?.toLowerCase() === 'nao'
-                          ? 'bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/30'
-                          : pessoa.mensagem_entregue?.toLowerCase() === 'erro'
-                          ? 'bg-orange-50 dark:bg-orange-900/20 hover:bg-orange-100 dark:hover:bg-orange-900/30'
-                          : 'bg-yellow-50 dark:bg-yellow-900/20 hover:bg-yellow-100 dark:hover:bg-yellow-900/30'
-                      } transition-colors`}
+                      className={`${cfg.row} transition-colors`}
                     >
-                      <td className={`px-4 py-3 text-sm font-medium dark:text-gray-200 ${pessoa.mensagem_entregue?.toLowerCase() === 'erro' ? 'line-through opacity-60' : ''}`}>
+                      <td className="px-4 py-3 text-sm dark:text-gray-300 text-center">
+                        <button
+                          onClick={() => setSelectedPessoa(pessoa)}
+                          className="p-1.5 rounded-md text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                          title="Ver detalhes"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-sm font-medium dark:text-gray-200">
                         <Link
                           to={`/app/pessoas/${pessoa.eleitor_uid}`}
-                          className={`truncate max-w-[150px] sm:max-w-none hover:underline ${
-                            pessoa.mensagem_entregue?.toLowerCase() === 'sim'
-                              ? 'hover:text-green-700'
-                              : 'hover:text-red-700'
-                          }`}
+                          className="truncate max-w-[150px] sm:max-w-none hover:underline"
                         >
                           {formatNome(pessoa.eleitor_nome)}
                         </Link>
                       </td>
-                      <td className={`px-4 py-3 text-sm dark:text-gray-300 ${pessoa.mensagem_entregue?.toLowerCase() === 'erro' ? 'line-through opacity-60' : ''}`}>
+                      <td className="px-4 py-3 text-sm dark:text-gray-300">
                         {pessoa.eleitor_whatsapp ? (
                           <a
                             href={formatWhatsAppLink(pessoa.eleitor_whatsapp)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className={`hover:underline ${
-                              pessoa.mensagem_entregue?.toLowerCase() === 'sim'
-                                ? 'hover:text-green-700'
-                                : 'hover:text-red-700'
-                            }`}
+                            className="hover:underline"
+                            onClick={(e) => e.stopPropagation()}
                           >
                             {pessoa.eleitor_whatsapp}
                           </a>
@@ -489,7 +555,7 @@ export function BirthdaySection({
                           '-'
                         )}
                       </td>
-                      <td className={`px-4 py-3 text-sm whitespace-nowrap dark:text-gray-300 ${pessoa.mensagem_entregue?.toLowerCase() === 'erro' ? 'line-through opacity-60' : ''}`}>
+                      <td className="px-4 py-3 text-sm whitespace-nowrap dark:text-gray-300">
                         <div className="flex items-center gap-1.5">
                           <span>{formatDate(pessoa.nascimento)}</span>
                           {(() => {
@@ -505,63 +571,15 @@ export function BirthdaySection({
                           })()}
                         </div>
                       </td>
-                      <td className={`px-4 py-3 text-sm dark:text-gray-300 ${pessoa.mensagem_entregue?.toLowerCase() === 'erro' ? 'line-through opacity-60' : ''}`}>
-                        <div className="flex items-center gap-2">
-                          <div className={`w-2.5 h-2.5 rounded-full ${
-                            pessoa.mensagem_entregue?.toLowerCase() === 'sim'
-                              ? 'bg-green-500'
-                              : pessoa.mensagem_entregue?.toLowerCase() === 'não' || pessoa.mensagem_entregue?.toLowerCase() === 'nao'
-                              ? 'bg-red-500'
-                              : pessoa.mensagem_entregue?.toLowerCase() === 'erro'
-                              ? 'bg-orange-500'
-                              : 'bg-yellow-500'
-                          }`}></div>
-                          <span className={`${
-                            pessoa.mensagem_entregue?.toLowerCase() === 'sim'
-                              ? 'text-green-700 dark:text-green-400'
-                              : pessoa.mensagem_entregue?.toLowerCase() === 'não' || pessoa.mensagem_entregue?.toLowerCase() === 'nao'
-                              ? 'text-red-700 dark:text-red-400'
-                              : pessoa.mensagem_entregue?.toLowerCase() === 'erro'
-                              ? 'text-orange-700 dark:text-orange-400'
-                              : 'text-yellow-700 dark:text-yellow-400'
-                          }`}>
-                            {pessoa.mensagem_entregue?.toLowerCase() === 'sim'
-                              ? 'Sim'
-                              : pessoa.mensagem_entregue?.toLowerCase() === 'não' || pessoa.mensagem_entregue?.toLowerCase() === 'nao'
-                              ? 'Não'
-                              : pessoa.mensagem_entregue?.toLowerCase() === 'erro'
-                              ? 'Erro'
-                              : 'Pendente'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className={`px-4 py-3 text-sm dark:text-gray-300 ${pessoa.mensagem_entregue?.toLowerCase() === 'erro' ? 'line-through opacity-60' : ''}`}>
-                        {pessoa.mensagem_comentario ? (
-                          <div className="relative group max-w-[200px]">
-                            <button
-                              onClick={() => setSelectedComentario({
-                                nome: pessoa.eleitor_nome,
-                                comentario: pessoa.mensagem_comentario || ''
-                              })}
-                              className="text-left w-full truncate hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-                              title={pessoa.mensagem_comentario}
-                            >
-                              {pessoa.mensagem_comentario.length > 50
-                                ? pessoa.mensagem_comentario.substring(0, 50) + '...'
-                                : pessoa.mensagem_comentario}
-                            </button>
-                            {/* Tooltip customizado */}
-                            <div className="absolute z-50 hidden group-hover:block bottom-full left-0 mb-2 w-64 p-3 bg-gray-900 dark:bg-gray-700 text-white text-xs rounded-lg shadow-lg pointer-events-none">
-                              <div className="whitespace-pre-wrap break-words">{pessoa.mensagem_comentario}</div>
-                              <div className="absolute top-full left-4 w-0 h-0 border-l-4 border-r-4 border-t-4 border-transparent border-t-gray-900 dark:border-t-gray-700"></div>
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-gray-400 dark:text-gray-500">-</span>
-                        )}
+                      <td className="px-4 py-3 text-sm dark:text-gray-300">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${cfg.badge}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`}></span>
+                          {cfg.label}
+                        </span>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -662,38 +680,110 @@ export function BirthdaySection({
         )}
       </div>
 
-      {/* Modal de Comentário */}
-      {selectedComentario && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setSelectedComentario(null)}
-        >
+      {/* Modal de Detalhes */}
+      {selectedPessoa && (() => {
+        const cfg = STATUS_WA_CONFIG[getStatusWA(selectedPessoa.status_whatsapp)];
+        const idade = calcularIdade(selectedPessoa.nascimento);
+        const localidade = [selectedPessoa.eleitor_bairro, selectedPessoa.eleitor_cidade, selectedPessoa.eleitor_uf]
+          .filter(Boolean).join(' - ');
+        return (
           <div 
-            className="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-lg w-full max-h-[80vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            onClick={() => setSelectedPessoa(null)}
           >
-            <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
-              <div className="flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-blue-500" />
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100">
-                  Comentário - {selectedComentario.nome}
-                </h3>
+            <div 
+              className="bg-white dark:bg-gray-800 rounded-xl shadow-xl max-w-lg w-full max-h-[85vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Eye className="w-5 h-5 text-blue-500 flex-shrink-0" />
+                  <h3 className="font-semibold text-gray-900 dark:text-gray-100 truncate">
+                    {selectedPessoa.eleitor_nome}
+                  </h3>
+                </div>
+                <button
+                  onClick={() => setSelectedPessoa(null)}
+                  className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors flex-shrink-0"
+                >
+                  <X className="w-5 h-5 text-gray-500" />
+                </button>
               </div>
-              <button
-                onClick={() => setSelectedComentario(null)}
-                className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-            <div className="p-4 overflow-y-auto flex-1">
-              <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words">
-                {selectedComentario.comentario}
-              </p>
+              <div className="p-4 overflow-y-auto flex-1 space-y-4">
+                {/* Status e datas do WhatsApp */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">Entrega da Mensagem</h4>
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold ${cfg.badge}`}>
+                      <span className={`w-2 h-2 rounded-full ${cfg.dot}`}></span>
+                      {cfg.label}
+                    </span>
+                  </div>
+                  {getStatusWA(selectedPessoa.status_whatsapp) === 'pendente' && selectedPessoa.lote != null && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5 mt-2">
+                      <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                      Aguardando lote #{selectedPessoa.lote} para envio
+                    </p>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {[
+                      { label: 'Enviada', value: selectedPessoa.data_enviada, key: 'enviada' as const },
+                      { label: 'Entregue', value: selectedPessoa.data_entregue, key: 'entregue' as const },
+                      { label: 'Lida', value: selectedPessoa.data_lida, key: 'lida' as const },
+                    ].map((item) => {
+                      const isCurrentStage = STATUS_WA_CONFIG[getStatusWA(selectedPessoa.status_whatsapp)].rank === STATUS_WA_CONFIG[item.key].rank;
+                      const stageCfg = STATUS_WA_CONFIG[item.key];
+                      return (
+                        <div key={item.label} className={`rounded-lg p-2.5 border ${isCurrentStage ? `border-2 ${stageCfg.border} ${stageCfg.bgSoft}` : 'bg-gray-50 dark:bg-gray-700/50 border-transparent'}`}>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                            <span className={`w-1.5 h-1.5 rounded-full ${stageCfg.dot}`}></span>
+                            {item.label}
+                          </p>
+                          <p className="text-sm font-medium text-gray-800 dark:text-gray-200 mt-0.5">
+                            {item.value ? formatDateTime(item.value) : '—'}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Comentário */}
+                {selectedPessoa.mensagem_comentario && (
+                  <div>
+                    <h4 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Comentário</h4>
+                    <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap break-words bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3">
+                      {selectedPessoa.mensagem_comentario}
+                    </p>
+                  </div>
+                )}
+
+                {/* Dados complementares */}
+                <div>
+                  <h4 className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Informações</h4>
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    {[
+                      { label: 'Nascimento', value: selectedPessoa.nascimento ? `${formatDate(selectedPessoa.nascimento)}${idade !== null ? ` (${idade} anos)` : ''}` : null },
+                      { label: 'Localidade', value: localidade || null },
+                      { label: 'Categoria', value: selectedPessoa.categoria ? (categoriasMap[selectedPessoa.categoria] || selectedPessoa.categoria) : null },
+                      { label: 'Indicado por', value: selectedPessoa.indicado },
+                      { label: 'Responsável', value: selectedPessoa.responsavel },
+                      { label: 'Tipo de mensagem', value: selectedPessoa.mensagem_tipo },
+                      { label: 'Mensagem perdida', value: selectedPessoa.mensagem_perdida },
+                      { label: 'Lote', value: selectedPessoa.lote != null ? `#${selectedPessoa.lote}` : null },
+                    ].filter(item => item.value).map((item) => (
+                      <div key={item.label} className="flex flex-col">
+                        <dt className="text-xs text-gray-500 dark:text-gray-400">{item.label}</dt>
+                        <dd className="text-gray-800 dark:text-gray-200 break-words">{item.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

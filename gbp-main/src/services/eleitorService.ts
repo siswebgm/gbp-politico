@@ -729,7 +729,16 @@ class EleitorService {
       if (getError) throw getError;
       if (!eleitor) throw new Error('Eleitor não encontrado');
 
-      // 2. Inserir na tabela de deletados
+      // 2. Verificar se já foi movido para deletados (evita erro 409 em re-exclusão)
+      const { data: existingDeleted } = await supabaseClient
+        .from('gbp_deletados')
+        .select('deletados_uid')
+        .eq('deletados_uid', uid)
+        .maybeSingle();
+
+      console.log('[softDelete] uid:', uid, '| nome:', eleitor.nome, '| já em deletados:', !!existingDeleted, '| existingDeleted:', existingDeleted);
+      // 3. Inserir na tabela de deletados (somente se ainda não existir)
+      if (!existingDeleted) {
       const { error: insertError } = await supabaseClient
         .from('gbp_deletados')
         .insert([{
@@ -773,8 +782,10 @@ class EleitorService {
         }]);
 
       if (insertError) throw insertError;
+      console.log('[softDelete] inserido em gbp_deletados:', uid);
+      }
 
-      // 3. Ocultar atendimentos do eleitor — sem o "dono" na tabela de
+      // 4. Ocultar atendimentos do eleitor — sem o "dono" na tabela de
       //    eleitores eles não ficam visíveis, mas podem ser restaurados depois
       const { error: atendimentosError } = await supabaseClient
         .from('gbp_atendimentos')
@@ -783,7 +794,15 @@ class EleitorService {
 
       if (atendimentosError) throw atendimentosError;
 
-      // 4. Remover da tabela de eleitores
+      // 4b. Remover da fila de disparo WhatsApp — a FK lista_disparo_w_eleitor_id_fkey
+      //     bloqueia o delete. A tabela tem RLS (só service_role escreve), então
+      //     usamos a função security definer remover_eleitor_disparos.
+      const { error: disparoError } = await supabaseClient
+        .rpc('remover_eleitor_disparos', { p_uid: uid });
+
+      if (disparoError) throw disparoError;
+
+      // 5. Remover da tabela de eleitores
       const { error: deleteError } = await supabaseClient
         .from('gbp_eleitores')
         .delete()
@@ -792,6 +811,10 @@ class EleitorService {
       if (deleteError) throw deleteError;
     } catch (error) {
       console.error('EleitorService.softDelete - Erro:', error);
+      if (error && typeof error === 'object') {
+        const e = error as { code?: string; message?: string; details?: string; hint?: string };
+        console.error('Detalhes Supabase:', { code: e.code, message: e.message, details: e.details, hint: e.hint });
+      }
       throw error;
     }
   }

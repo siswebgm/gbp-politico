@@ -1,6 +1,7 @@
 import { ArrowLeft, Plus, Loader2, X, CheckCircle, FileText, MoreVertical, Camera, User, SwitchCamera } from 'lucide-react';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import InputMask from 'react-input-mask';
 import { supabaseClient } from '../../lib/supabase';
@@ -209,6 +210,7 @@ const formatDateForDatabase = (dateString: string) => {
 
 export const NovaPessoa: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
   const company = useCompanyStore((state) => state.company);
@@ -1600,6 +1602,7 @@ export const NovaPessoa: React.FC = () => {
         duration: 3000,
       });
       resetForm();
+      queryClient.invalidateQueries({ queryKey: ['eleitores'] });
       navigate('/app/pessoas');
     } catch (error) {
       console.error('Erro no cadastro:', error);
