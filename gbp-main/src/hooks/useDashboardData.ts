@@ -47,9 +47,9 @@ interface CacheData {
 
 const CACHE_DURATION = 5; // Duração do cache em minutos
 
-function processarEstatisticas(dados: any[], sevenDaysAgo: Date, period: number = 7): StatsData {
+function processarEstatisticas(dadosRecentes: any[], totalGeral: number, period: number = 7): StatsData {
   const periodDate = subDays(new Date(), period);
-  const dadosRecentes = dados?.filter(
+  const dadosFiltrados = dadosRecentes?.filter(
     d => new Date(d.created_at) >= periodDate
   ) || [];
 
@@ -62,7 +62,7 @@ function processarEstatisticas(dados: any[], sevenDaysAgo: Date, period: number 
 
   let melhorDia = { dia: '', valor: 0 };
 
-  dadosRecentes.forEach(item => {
+  dadosFiltrados.forEach(item => {
     const data = new Date(item.created_at);
     const dia = format(data, 'EEEE', { locale: ptBR });
     const hora = data.getHours();
@@ -85,12 +85,12 @@ function processarEstatisticas(dados: any[], sevenDaysAgo: Date, period: number 
     }
   });
 
-  const mediaDiaria = dadosRecentes.length / period;
-  const crescimento = dados?.length ? 
-    ((dadosRecentes.length / dados.length) * 100) : 0;
+  const mediaDiaria = dadosFiltrados.length / period;
+  const crescimento = totalGeral ?
+    ((dadosFiltrados.length / totalGeral) * 100) : 0;
 
   return {
-    total: dadosRecentes.length,
+    total: dadosFiltrados.length,
     crescimento,
     distribuicaoPorDia,
     distribuicaoPorHorario,
@@ -141,71 +141,52 @@ export function useDashboardData() {
       console.log('Buscando dados para empresa:', company.uid);
 
       const sevenDaysAgo = subDays(new Date(), 7);
+      const sevenDaysAgoISO = sevenDaysAgo.toISOString();
 
-      // Buscar dados de todas as tabelas
-      const [
-        { data: eleitores, error: eleitoresError },
-        { data: atendimentos, error: atendimentosError },
-        { data: oficios, error: oficiosError },
-        { data: requerimentos, error: requerimentosError },
-        { data: projetosLei, error: projetosLeiError },
-        { data: agendamentos, error: agendamentosError },
-        demandas
-      ] = await Promise.all([
-        supabaseClient
-          .from('gbp_eleitores')
-          .select('uid, created_at')
-          .eq('empresa_uid', company.uid),
-        supabaseClient
-          .from('gbp_atendimentos')
-          .select('uid, created_at, status, eleitor_uid')
-          .eq('empresa_uid', company.uid)
-          // Só conta atendimentos visíveis (oculto = false ou NULL — coluna nullable)
-          .or('oculto.is.null,oculto.eq.false')
-          .order('created_at', { ascending: false }),
-        supabaseClient
-          .from('gbp_oficios')
-          .select('uid, created_at')
-          .eq('empresa_uid', company.uid),
-        supabaseClient
-          .from('gbp_requerimentos')
-          .select('uid, created_at')
-          .eq('empresa_uid', company.uid)
-          .is('deleted_at', null),
-        supabaseClient
-          .from('gbp_projetos_lei')
-          .select('uid, created_at')
-          .eq('empresa_uid', company.uid)
-          .is('deleted_at', null),
-        supabaseClient
-          .from('gbp_agendamentos')
-          .select('uid, created_at')
-          .eq('empresa_uid', company.uid),
+      // Busca contagem exata (head) + created_at apenas dos últimos 7 dias.
+      // Antes baixávamos todas as linhas das tabelas — lento e limitado a 1000 registros.
+      const fetchCountAndRecent = async (
+        table: string,
+        applyFilters: (query: any) => any
+      ): Promise<{ recent: any[]; total: number }> => {
+        const [countResult, recentResult] = await Promise.all([
+          applyFilters(
+            supabaseClient.from(table).select('uid', { count: 'exact', head: true })
+          ),
+          applyFilters(
+            supabaseClient.from(table).select('created_at')
+          ).gte('created_at', sevenDaysAgoISO),
+        ]);
+
+        if (countResult.error) throw countResult.error;
+        if (recentResult.error) throw recentResult.error;
+
+        return {
+          recent: recentResult.data || [],
+          total: countResult.count || 0,
+        };
+      };
+
+      const empresaFilter = (q: any) => q.eq('empresa_uid', company.uid);
+
+      const [eleitores, atendimentos, oficios, requerimentos, projetosLei, agendamentos, demandas] = await Promise.all([
+        fetchCountAndRecent('gbp_eleitores', empresaFilter),
+        fetchCountAndRecent('gbp_atendimentos', (q: any) =>
+          empresaFilter(q).or('oculto.is.null,oculto.eq.false')
+        ),
+        fetchCountAndRecent('gbp_oficios', (q: any) =>
+          empresaFilter(q).or('oculto.is.null,oculto.eq.false')
+        ),
+        fetchCountAndRecent('gbp_requerimentos', (q: any) =>
+          empresaFilter(q).is('deleted_at', null)
+        ),
+        fetchCountAndRecent('gbp_projetos_lei', (q: any) =>
+          empresaFilter(q).is('deleted_at', null)
+        ),
+        fetchCountAndRecent('gbp_agendamentos', empresaFilter),
         // Buscar demandas do usuário
         demandasRuasService.getDemandas(company.uid).catch(() => [])
       ]);
-
-      // Verificar erros
-      if (eleitoresError) throw eleitoresError;
-      if (atendimentosError) throw atendimentosError;
-      if (oficiosError) throw oficiosError;
-      if (requerimentosError) throw requerimentosError;
-      if (projetosLeiError) throw projetosLeiError;
-      if (agendamentosError) throw agendamentosError;
-
-      // Eleitores da empresa em lotes de 1000 (evita limite do PostgREST)
-      const eleitorUidsEmpresa = new Set<string>();
-      for (let offset = 0; ; offset += 1000) {
-        const { data: lote } = await supabaseClient
-          .from('gbp_eleitores')
-          .select('uid')
-          .eq('empresa_uid', company.uid)
-          .range(offset, offset + 999);
-        (lote || []).forEach((e: any) => eleitorUidsEmpresa.add(e.uid));
-        if (!lote || lote.length < 1000) break;
-      }
-      // Atendimentos órfãos (eleitor fora da empresa) não contam
-      const atendimentosVisiveis = (atendimentos || []).filter((a: any) => eleitorUidsEmpresa.has(a.eleitor_uid));
 
       // Filtrar demandas do usuário logado com as novas regras
       const demandasDoUsuario = (demandas || []).filter(demanda => {
@@ -256,24 +237,24 @@ export function useDashboardData() {
       console.log('Demandas filtradas:', demandasDoUsuario.map(d => ({ uid: d.uid, status: d.status, arquivado: d.arquivado })));
 
       const dashboardData = {
-        totalAtendimentos: atendimentosVisiveis.length,
-        totalEleitores: eleitores?.length || 0,
-        totalOficios: oficios?.length || 0,
-        totalRequerimentos: requerimentos?.length || 0,
-        totalProjetosLei: projetosLei?.length || 0,
-        totalAgendamentos: agendamentos?.length || 0,
+        totalAtendimentos: atendimentos.total,
+        totalEleitores: eleitores.total,
+        totalOficios: oficios.total,
+        totalRequerimentos: requerimentos.total,
+        totalProjetosLei: projetosLei.total,
+        totalAgendamentos: agendamentos.total,
         totalDemandas: demandasDoUsuario.length,
         evolucaoEleitores: {},
         evolucaoAtendimentos: {},
         atendimentosPorStatus: {},
         distribuicaoBairro: [],
-        eleitoresStats: processarEstatisticas(eleitores || [], sevenDaysAgo),
-        atendimentosStats: processarEstatisticas(atendimentosVisiveis, sevenDaysAgo),
-        oficiosStats: processarEstatisticas(oficios || [], sevenDaysAgo),
-        requerimentosStats: processarEstatisticas(requerimentos || [], sevenDaysAgo),
-        projetosLeiStats: processarEstatisticas(projetosLei || [], sevenDaysAgo),
-        agendamentosStats: processarEstatisticas(agendamentos || [], sevenDaysAgo),
-        demandasStats: processarEstatisticas(demandasDoUsuario || [], sevenDaysAgo)
+        eleitoresStats: processarEstatisticas(eleitores.recent, eleitores.total),
+        atendimentosStats: processarEstatisticas(atendimentos.recent, atendimentos.total),
+        oficiosStats: processarEstatisticas(oficios.recent, oficios.total),
+        requerimentosStats: processarEstatisticas(requerimentos.recent, requerimentos.total),
+        projetosLeiStats: processarEstatisticas(projetosLei.recent, projetosLei.total),
+        agendamentosStats: processarEstatisticas(agendamentos.recent, agendamentos.total),
+        demandasStats: processarEstatisticas(demandasDoUsuario || [], demandasDoUsuario.length)
       };
 
       if (isMountedRef.current) {

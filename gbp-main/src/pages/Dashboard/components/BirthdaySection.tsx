@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Gift, ChevronLeft, ChevronRight, ChevronUp, Download, Eye, X, Clock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../../providers/AuthProvider';
+import { useCompanyStore } from '../../../store/useCompanyStore';
 import ExcelJS from 'exceljs';
 import { supabaseClient } from '../../../lib/supabase';
 
@@ -43,6 +44,7 @@ export function BirthdaySection({
   onPeriodoChange 
 }: BirthdaySectionProps) {
   const { user } = useAuth();
+  const company = useCompanyStore((state) => state.company);
   const isAdmin = user?.nivel_acesso?.toLowerCase() === 'admin';
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -54,10 +56,12 @@ export function BirthdaySection({
 
   // Carrega mapa uid -> nome das categorias para o modal
   useEffect(() => {
+    if (!company?.uid) return;
     const fetchCategorias = async () => {
       const { data } = await supabaseClient
         .from('gbp_categorias')
-        .select('uid, nome');
+        .select('uid, nome')
+        .eq('empresa_uid', company.uid);
       if (data) {
         setCategoriasMap(
           data.reduce((acc, cat) => {
@@ -68,7 +72,7 @@ export function BirthdaySection({
       }
     };
     fetchCategorias();
-  }, []);
+  }, [company?.uid]);
 
   // Generate year options (from 2022 to current year)
   const currentYear = new Date().getFullYear();

@@ -223,6 +223,7 @@ export async function fetchResumoAtividades(
       .from('gbp_oficios')
       .select('uid, numero_oficio, requerente_nome, tipo_de_demanda, nivel_de_urgencia, status_solicitacao, created_at')
       .eq('empresa_uid', empresaUid)
+      .or('oculto.is.null,oculto.eq.false')
       .gte('created_at', inicioISO)
       .lte('created_at', fimISO)
       .order('created_at', { ascending: false }),

@@ -367,6 +367,7 @@ const ListaAnualOficios: React.FC = () => {
           .from('gbp_oficios')
           .select('tipo_de_demanda')
           .eq('empresa_uid', company.uid)
+          .or('oculto.is.null,oculto.eq.false')
           .filter('numero_oficio', 'ilike', `%/${ano}`)
           .not('tipo_de_demanda', 'is', null);
 
@@ -567,6 +568,7 @@ const ListaAnualOficios: React.FC = () => {
       const { data, error } = await supabaseClient
         .from('gbp_oficios')
         .select('numero_oficio')
+        .or('oculto.is.null,oculto.eq.false')
         .eq('empresa_uid', company.uid);
 
       if (error) throw error;
@@ -593,6 +595,7 @@ const ListaAnualOficios: React.FC = () => {
         .from('gbp_oficios')
         .select('*')
         .eq('empresa_uid', company.uid)
+        .or('oculto.is.null,oculto.eq.false')
         .filter('numero_oficio', 'ilike', `%/${ano}`)
         .not('url_oficio_protocolado', 'is', null)
         .not('url_oficio_protocolado', 'eq', '');
@@ -713,6 +716,7 @@ const ListaAnualOficios: React.FC = () => {
   }, [oficios, searchTerm, searchDate, selectedStatus, selectedTipoDemanda, selectedPeriod]);
 
   const handleSaveExistingOficio = async () => {
+    console.log('[SaveOficio] Início', { numero: existingOficioData.numero_oficio, tipo: existingOficioData.tipo_de_demanda, status: existingOficioData.status_solicitacao, temArquivo: !!uploadFile, ano, companyUid: company?.uid, userUid: user?.uid });
     try {
       setIsUploading(true);
       let publicUrl = '';
@@ -749,6 +753,12 @@ const ListaAnualOficios: React.FC = () => {
 
       const numeroOficioCompleto = `${existingOficioData.numero_oficio}/${ano}`;
 
+      if (numeroOficioCompleto.length > 20) {
+        toast.error('Número do ofício muito longo. Use no máximo 15 caracteres.');
+        setIsUploading(false);
+        return;
+      }
+      console.log('[SaveOficio] Inserindo:', numeroOficioCompleto, publicUrl ? '(com arquivo)' : '(sem arquivo)');
       const { error } = await supabaseClient
         .from('gbp_oficios')
         .insert([{
@@ -1445,9 +1455,10 @@ const ListaAnualOficios: React.FC = () => {
                           onChange={(e) =>
                             setExistingOficioData((prev) => ({
                               ...prev,
-                              numero_oficio: e.target.value,
+                              numero_oficio: e.target.value.slice(0, 15),
                             }))
                           }
+                          maxLength={15}
                           className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm transition-shadow"
                           placeholder="Ex: 123"
                         />

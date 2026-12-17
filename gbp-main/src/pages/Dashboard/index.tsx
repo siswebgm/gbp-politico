@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { 
@@ -40,7 +40,6 @@ import { useDashboardData } from '../../hooks/useDashboardData';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useCompanyStore } from '../../store/useCompanyStore';
-import { useDashboardStore } from '../../store/useDashboardStore';
 import { useRealtimeSubscription } from '../../hooks/useRealtimeSubscription';
 import { useLastAccess } from '../../hooks/useLastAccess';
 import { supabaseClient } from '../../lib/supabase';
@@ -140,7 +139,6 @@ export function Dashboard() {
   const navigate = useNavigate();
   const company = useCompanyStore((state) => state.company);
   const { data: dashboardData, isLoading, error, refetch } = useDashboardData();
-  const clearDashboardData = useDashboardStore((state) => state.clearData);
   const [aniversariantes, setAniversariantes] = useState<any[]>([]);
   const [loadingAniversariantes, setLoadingAniversariantes] = useState(true);
   const [periodoSelecionado, setPeriodoSelecionado] = useState('dia'); // 'dia', 'ultimos7dias', 'mes', 'ano', 'ano_YYYY'
@@ -190,15 +188,38 @@ export function Dashboard() {
 
     try {
       if (!silent) setLoadingAniversariantes(true);
-      
-      // Determine the year to filter based on periodoSelecionado
-      let filterYear = new Date().getFullYear();
-      if (periodoSelecionado.startsWith('ano_')) {
-        filterYear = parseInt(periodoSelecionado.replace('ano_', ''));
+
+      // Intervalo de datas do período selecionado (filtro no SQL, não no cliente)
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      const fmt = (d: Date) => d.toISOString().slice(0, 10);
+      const amanha = new Date(hoje);
+      amanha.setDate(amanha.getDate() + 1);
+
+      let startDate: string;
+      let endDate: string; // exclusivo
+
+      if (periodoSelecionado === 'dia') {
+        startDate = fmt(hoje);
+        endDate = fmt(amanha);
+      } else if (periodoSelecionado === 'ultimos7dias') {
+        const inicio = new Date(hoje);
+        inicio.setDate(inicio.getDate() - 6);
+        startDate = fmt(inicio);
+        endDate = fmt(amanha);
+      } else if (periodoSelecionado === 'mes') {
+        const inicioMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+        const inicioProxMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 1);
+        startDate = fmt(inicioMes);
+        endDate = fmt(inicioProxMes);
+      } else {
+        // 'ano' ou 'ano_YYYY'
+        const year = periodoSelecionado.startsWith('ano_')
+          ? parseInt(periodoSelecionado.replace('ano_', ''))
+          : hoje.getFullYear();
+        startDate = `${year}-01-01`;
+        endDate = `${year + 1}-01-01`;
       }
-      
-      const startOfYear = `${filterYear}-01-01`;
-      const startOfNextYear = `${filterYear + 1}-01-01`;
 
       const { data, error } = await supabaseClient
         .from('gbp_relatorio_niver')
@@ -227,8 +248,8 @@ export function Dashboard() {
         `)
         .eq('empresa_uid', company.uid)
         .not('data_envio', 'is', null)
-        .gte('date_part', startOfYear)
-        .lt('date_part', startOfNextYear);
+        .gte('data_envio', startDate)
+        .lt('data_envio', endDate);
 
       if (error) {
         console.error('Erro ao buscar aniversariantes:', error);
@@ -305,121 +326,26 @@ export function Dashboard() {
     };
   }, [company?.uid, loadAniversariantes]);
 
-  // Função para carregar os dados
-  const loadDashboardData = useCallback(async () => {
-    if (!company?.uid) {
-      console.log('Company UID não disponível');
-      return;
+  // Realtime: debounce real — agrupa eventos e faz no máximo 1 refetch a cada 2s de silêncio
+  const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleRealtimeUpdate = useCallback(() => {
+    if (refreshTimeoutRef.current) {
+      clearTimeout(refreshTimeoutRef.current);
     }
+    refreshTimeoutRef.current = setTimeout(() => {
+      refreshTimeoutRef.current = null;
+      refetch();
+    }, 2000);
+  }, [refetch]);
 
-    try {
-      setLoadingAniversariantes(true);
-      
-      // Verificar autenticação
-      const { data: { session }, error: sessionError } = await supabaseClient.auth.getSession();
-      
-      if (sessionError || !session) {
-        if (sessionError) console.error('Erro de autenticação:', sessionError);
-        return;
-      }
-
-      console.log('Tentando carregar dados do dashboard para empresa:', {
-        empresa_uid: company.uid,
-        user_id: session.user.id,
-        role: session.user.role
-      });
-
-      // Tentar buscar a empresa primeiro para confirmar acesso
-      const { data: empresaData, error: empresaError } = await supabaseClient
-        .from('gbp_empresas')
-        .select('uid, nome')
-        .eq('uid', company.uid)
-        .single();
-
-      if (empresaError) {
-        console.error('Erro ao verificar empresa:', empresaError);
-        return;
-      }
-
-      console.log('Empresa verificada:', empresaData);
-
-      // Agora buscar os dados do dashboard
-      const { data, error } = await supabaseClient
-        .from('gbp_dashboard')
-        .select(`
-          totalAtendimentos,
-          totalEleitores,
-          totalOficios,
-          totalRequerimentos,
-          totalProjetosLei,
-          totalAgendamentos,
-          atendimentosStats,
-          eleitoresStats,
-          oficiosStats,
-          requerimentosStats,
-          projetosLeiStats,
-          agendamentosStats
-        `)
-        .eq('empresa_uid', company.uid);
-
-      if (error) {
-        console.error('Erro ao buscar dados do dashboard:', error);
-        throw error;
-      }
-
-      console.log('Dados brutos:', {
-        total: data?.length || 0,
-        campos: data?.[0] ? Object.keys(data[0]) : [],
-        amostra: data?.slice(0, 2)
-      });
-
-      // Filtrar dados do dashboard
-      const dashboardDataFiltrado = data?.[0] || {};
-
-      console.log('Dados do dashboard:', {
-        data: dashboardDataFiltrado,
-      });
-
-      // Atualizar o estado com os dados do dashboard
-      // setDashboardData(dashboardDataFiltrado);
-    } catch (error) {
-      console.error('Erro ao carregar dados do dashboard:', error);
-    } finally {
-      setLoadingAniversariantes(false);
-    }
-  }, [company?.uid]);
-
-  // Efeito para carregar os dados
-  useEffect(() => {
-    loadDashboardData();
-  }, [loadDashboardData]);
-
-  // Subscription para atualizações em tempo real
-  useRealtimeSubscription({
-    table: 'gbp_relatorio_niver',
-    onUpdate: () => {
-      console.log('Atualização em tempo real recebida');
-      loadAniversariantes();
-    }
-  });
-
-  // Limpa os dados do dashboard quando o componente é desmontado
   useEffect(() => {
     return () => {
-      // Não limpar os dados ao desmontar para manter o cache
-      // clearDashboardData();
+      if (refreshTimeoutRef.current) {
+        clearTimeout(refreshTimeoutRef.current);
+      }
     };
   }, []);
-
-  // Configurar subscriptions para atualizações em tempo real
-  const handleRealtimeUpdate = useCallback(() => {
-    // Ao invés de recarregar imediatamente, aguarda um tempo para evitar múltiplas atualizações
-    const timeoutId = setTimeout(() => {
-      refetch();
-    }, 2000); // Aguarda 2 segundos após a última atualização
-
-    return () => clearTimeout(timeoutId);
-  }, [refetch]);
 
   useRealtimeSubscription({
     table: 'gbp_eleitores',

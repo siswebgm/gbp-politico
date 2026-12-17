@@ -16,10 +16,11 @@ import {
   Printer,
   MoreVertical,
   Filter,
+  XCircle,
 } from 'lucide-react';
 import { useAtendimentos } from '../../../hooks/useAtendimentos';
 
-type AtendimentoStatus = 'Pendente' | 'Em Andamento' | 'Concluído';
+type AtendimentoStatus = 'Pendente' | 'Em Andamento' | 'Concluído' | 'Cancelado';
 import { useCompanyStore } from '../../../store/useCompanyStore';
 import { useToast } from '../../../hooks/useToast';
 import { deleteAttendance } from '../../../services/attendance';
@@ -43,6 +44,10 @@ const statusConfig = {
     color: 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300',
     icon: CheckCircle,
   },
+  'Cancelado': {
+    color: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300',
+    icon: XCircle,
+  },
 
 } as const;
 
@@ -60,7 +65,7 @@ interface AttendanceTableProps {
 type ElapsedTone = 'normal' | 'warning' | 'danger';
 
 const getElapsedTone = (atendimento: any): ElapsedTone => {
-  if (!atendimento.data_atendimento || atendimento.status === 'Concluído') return 'normal';
+  if (!atendimento.data_atendimento || atendimento.status === 'Concluído' || atendimento.status === 'Cancelado') return 'normal';
   const dias = Math.floor((Date.now() - new Date(atendimento.data_atendimento).getTime()) / 86400000);
   if (dias > 30) return 'danger';
   if (dias > 7) return 'warning';

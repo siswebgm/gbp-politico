@@ -59,22 +59,61 @@ export function useAtendimentos() {
       }
 
       // Buscar dados relacionados em queries separadas
-      const usuarioUids = (atendimentosData || [])
-        .map(a => a.usuario_uid)
-        .filter((uid): uid is string => Boolean(uid));
+      const usuarioUids = [...new Set(
+        (atendimentosData || [])
+          .map(a => a.usuario_uid)
+          .filter((uid): uid is string => Boolean(uid))
+      )];
 
-      // .in() com centenas de uids derruba o PostgREST (502 Bad Gateway).
-      // Alternativa estável: paginar por empresa_uid (coluna indexada),
-      // 1000 linhas por vez — query simples que o servidor aguenta.
-      const buscarEleitoresDaEmpresa = async (select: string) => {
+      const eleitorUids = [...new Set(
+        (atendimentosData || [])
+          .map(a => a.eleitor_uid)
+          .filter((uid): uid is string => Boolean(uid))
+      )] as string[];
+
+      // Eleitores: busca APENAS os referenciados pelos atendimentos (em lotes
+      // de 100 uids — .in() com centenas derruba o PostgREST com 502).
+      // Antes baixávamos a tabela inteira da empresa paginada — muito lento.
+      // Colunas mínimas usadas pela lista/drawer/tabela/PDF.
+      const ELEITOR_SELECT = 'uid, nome, zona, foto_url, empresa_uid';
+
+      const buscarEleitoresLotes = async () => {
+        // Lote pequeno: .in() com 100 uuids gera URL gigante que falha
+        // (ERR_FAILED/CORS) — 30 é o mesmo tamanho usado em buscarPorLotes
+        const PAGINA = 30;
+        const lotes: string[][] = [];
+        for (let i = 0; i < eleitorUids.length; i += PAGINA) {
+          lotes.push(eleitorUids.slice(i, i + PAGINA));
+        }
+        const respostas = await Promise.all(
+          lotes.map(lote =>
+            supabaseClient.from('gbp_eleitores').select(ELEITOR_SELECT).in('uid', lote)
+          )
+        );
+        const linhas: any[] = [];
+        let erro: any = null;
+        respostas.forEach((resp, i) => {
+          if (resp.error) {
+            erro = resp.error;
+            console.error(`[gbp_eleitores] lote ${i + 1} falhou:`, resp.error);
+            return;
+          }
+          linhas.push(...(resp.data || []));
+        });
+        return { data: linhas, error: erro };
+      };
+
+      // Fallback: se a busca por lotes falhar, baixa a tabela paginada
+      // (só as colunas usadas) — query simples que o servidor aguenta.
+      const buscarEleitoresTodos = async () => {
         const PAGINA = 1000;
         const primeira = await supabaseClient
           .from('gbp_eleitores')
-          .select(select, { count: 'exact' })
+          .select(ELEITOR_SELECT, { count: 'exact' })
           .eq('empresa_uid', companyUid)
           .range(0, PAGINA - 1);
         if (primeira.error) {
-          console.error('[gbp_eleitores] página 1 falhou:', primeira.error);
+          console.error('[gbp_eleitores] fallback página 1 falhou:', primeira.error);
           return { data: [] as any[], error: primeira.error };
         }
         const total = primeira.count || 0;
@@ -84,7 +123,7 @@ export function useAtendimentos() {
           offsets.map(offset =>
             supabaseClient
               .from('gbp_eleitores')
-              .select(select)
+              .select(ELEITOR_SELECT)
               .eq('empresa_uid', companyUid)
               .range(offset, offset + PAGINA - 1)
           )
@@ -94,7 +133,7 @@ export function useAtendimentos() {
         demais.forEach((resp, i) => {
           if (resp.error) {
             erro = resp.error;
-            console.error(`[gbp_eleitores] página ${i + 2} falhou:`, resp.error);
+            console.error(`[gbp_eleitores] fallback página ${i + 2} falhou:`, resp.error);
             return;
           }
           linhas.push(...(resp.data || []));
@@ -102,23 +141,14 @@ export function useAtendimentos() {
         return { data: linhas, error: erro };
       };
 
-      // Query simples (sem embeds) — embeds com hint de FK falham inteiro se
-      // qualquer relacionamento/coluna estiver diferente no schema
-      let eleitoresResponse = await buscarEleitoresDaEmpresa(
-        `uid, nome, cpf, nascimento, whatsapp, genero,
-         cep, logradouro, cidade, uf, bairro, numero, complemento,
-         numero_do_sus, foto_url, indicado_uid, categoria_uid`
-      );
-
-      // Fallback: se alguma coluna não existir no schema, tenta o mínimo
+      let eleitoresResponse = await buscarEleitoresLotes();
       if (eleitoresResponse.error) {
-        console.error('Eleitores (select completo) falhou:', eleitoresResponse.error);
-        eleitoresResponse = await buscarEleitoresDaEmpresa(
-          'uid, nome, cpf, whatsapp, bairro, cidade, uf, foto_url'
-        );
+        console.warn('Busca de eleitores por lotes falhou, usando fallback paginado');
+        eleitoresResponse = await buscarEleitoresTodos();
       }
+      const eleitoresData = eleitoresResponse.data || [];
 
-      // .in() em listas pequenas (indicados/categorias/usuários) é seguro
+      // .in() em listas pequenas (indicados/usuários) é seguro
       const buscarPorLotes = async (tabela: string, select: string, uids: string[], tamanhoLote = 30) => {
         const linhas: any[] = [];
         let erro: any = null;
@@ -138,14 +168,6 @@ export function useAtendimentos() {
         return { data: linhas, error: erro };
       };
 
-      // Relacionamentos do eleitor em queries separadas (padrão dos usuários)
-      const indicadoUids = [...new Set(
-        (eleitoresResponse.data || []).map((e: any) => e.indicado_uid).filter(Boolean)
-      )];
-      const categoriaEleitorUids = [...new Set(
-        (eleitoresResponse.data || []).map((e: any) => e.categoria_uid).filter(Boolean)
-      )];
-
       // gbp_atendimentos.indicado é texto: pode guardar o uid do
       // gbp_indicado (relacionamento) ou o nome direto — coleta os uids
       const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -155,57 +177,49 @@ export function useAtendimentos() {
           .filter((v: any): v is string => typeof v === 'string' && REGEX_UUID.test(v))
       )] as string[];
 
-      const [indicadosResponse, categoriasEleitorResponse, indicadosAtendResponse] = await Promise.all([
-        buscarPorLotes('gbp_indicado', 'uid, nome', indicadoUids as string[]),
-        buscarPorLotes('gbp_categorias', 'uid, nome', categoriaEleitorUids as string[]),
+      const [indicadosAtendResponse, usuariosResponse] = await Promise.all([
         buscarPorLotes('gbp_indicado', 'uid, nome', indicadoAtendUids),
+        buscarPorLotes('gbp_usuarios', 'uid, nome', usuarioUids),
       ]);
 
-      // Anexa indicado/categoria em cada eleitor
-      const eleitoresData = (eleitoresResponse.data || []).map((e: any) => ({
-        ...e,
-        gbp_indicado: indicadosResponse.data?.find((i: any) => i.uid === e.indicado_uid) || null,
-        gbp_categorias: categoriasEleitorResponse.data?.find((c: any) => c.uid === e.categoria_uid) || null,
-      }));
+      // Maps para joins O(1) — .find() por atendimento era O(n²) com milhares de linhas
+      const eleitoresMap = new Map(eleitoresData.map((e: any) => [e.uid, e]));
+      const usuariosMap = new Map((usuariosResponse.data || []).map((u: any) => [u.uid, u]));
+      const indicadosMap = new Map((indicadosAtendResponse.data || []).map((i: any) => [i.uid, i]));
 
-      // Buscar usuários (também em lotes)
-      const usuariosResponse = await buscarPorLotes('gbp_usuarios', 'uid, nome', usuarioUids);
-
-      // Log dos dados
-      console.log('Dados dos atendimentos:', atendimentosData);
-      console.log('Erro dos atendimentos:', atendimentosError);
-      console.log('Dados dos usuários:', usuariosResponse.data);
-      console.log('Erro dos usuários:', usuariosResponse.error);
-      console.log('Dados dos eleitores:', eleitoresData);
-      console.log('Erro dos eleitores:', eleitoresResponse.error);
-      console.log('Erro dos indicados:', indicadosResponse.error);
-      console.log('Indicados (uids nos atendimentos):', indicadoAtendUids);
-      console.log('Indicados resolvidos:', indicadosAtendResponse.data, 'erro:', indicadosAtendResponse.error);
-      console.log('Erro das categorias do eleitor:', categoriasEleitorResponse.error);
-
-      const eleitorUidsDaEmpresa = new Set((eleitoresData || []).map((e: any) => e.uid));
-      const atendimentosCompletos = atendimentosData?.filter(atendimento =>
-        eleitorUidsDaEmpresa.has(atendimento.eleitor_uid)
-      ).map(atendimento => {
-        // indicado (texto): uuid → resolve no gbp_indicado; texto → usa direto
-        const indicadoNome =
-          typeof atendimento.indicado === 'string' && REGEX_UUID.test(atendimento.indicado)
-            ? indicadosAtendResponse.data?.find((i: any) => i.uid === atendimento.indicado)?.nome
-              || eleitoresData.find((e: any) => e.uid === atendimento.indicado)?.nome // pode apontar p/ eleitor
-              || null
-            : atendimento.indicado || null;
-        const eleitorRelacionado = eleitoresData.find(e => e.uid === atendimento.eleitor_uid) || null;
-        return {
-          ...atendimento,
-          eleitor: eleitorRelacionado?.nome || atendimento.eleitor || null,
-          indicado_nome: indicadoNome,
-          gbp_eleitores: eleitorRelacionado,
-          gbp_usuarios: usuariosResponse.data?.find(u => u.uid === atendimento.usuario_uid) || null,
-          gbp_categorias: atendimento.gbp_categorias || null
-        };
+      console.log('Atendimentos carregados:', {
+        atendimentos: atendimentosData?.length || 0,
+        eleitores: eleitoresData.length,
+        usuarios: usuariosResponse.data?.length || 0,
+        indicados: indicadosAtendResponse.data?.length || 0,
       });
 
-      return atendimentosCompletos || [];
+      // Só filtra órfãos quando a busca de eleitores retornou dados.
+      // Se eleitoresData estiver vazio (falha na query), mantém os
+      // atendimentos — melhor mostrar sem nome do que lista vazia.
+      const temEleitores = eleitoresData.length > 0;
+      const atendimentosCompletos = (atendimentosData || [])
+        .filter(atendimento => !temEleitores || eleitoresMap.has(atendimento.eleitor_uid))
+        .map(atendimento => {
+          // indicado (texto): uuid → resolve no gbp_indicado; texto → usa direto
+          const indicadoNome =
+            typeof atendimento.indicado === 'string' && REGEX_UUID.test(atendimento.indicado)
+              ? indicadosMap.get(atendimento.indicado)?.nome
+                || eleitoresMap.get(atendimento.indicado)?.nome // pode apontar p/ eleitor
+                || null
+              : atendimento.indicado || null;
+          const eleitorRelacionado = eleitoresMap.get(atendimento.eleitor_uid) || null;
+          return {
+            ...atendimento,
+            eleitor: eleitorRelacionado?.nome || atendimento.eleitor || null,
+            indicado_nome: indicadoNome,
+            gbp_eleitores: eleitorRelacionado,
+            gbp_usuarios: usuariosMap.get(atendimento.usuario_uid) || null,
+            gbp_categorias: atendimento.gbp_categorias || null
+          };
+        });
+
+      return atendimentosCompletos;
     } catch (error) {
       console.error('Erro ao buscar atendimentos:', error);
       throw error;

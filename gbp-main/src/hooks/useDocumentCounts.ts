@@ -34,7 +34,8 @@ export function useDocumentCounts() {
         const { count: oficiosCount, error: oficiosError } = await supabaseClient
           .from('gbp_oficios')
           .select('*', { count: 'exact', head: true })
-          .eq('empresa_uid', company.uid);
+          .eq('empresa_uid', company.uid)
+          .or('oculto.is.null,oculto.eq.false');
 
         if (oficiosError) throw oficiosError;
 

@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Plus, Camera, ChevronRight, Clock, CheckCircle2, AlertCircle, XCircle, RotateCw, MapPin, Calendar, User, Archive, Pencil, X, Filter, Search, Download, Eye, EyeOff, Trash2, ChevronLeft, Loader2, Paperclip, FileText, Upload } from 'lucide-react';
+import { Plus, Camera, ChevronRight, Clock, CheckCircle2, AlertCircle, XCircle, RotateCw, MapPin, Calendar, User, Archive, Pencil, X, Filter, Search, Download, Eye, EyeOff, Trash2, ChevronLeft, Loader2, Paperclip, FileText, Upload, MoreVertical } from 'lucide-react';
 import { supabaseClient } from '../../../lib/supabase';
 import { useCompanyStore } from '../../../store/useCompanyStore';
 import { useAuth } from '../../../providers/AuthProvider';
@@ -141,6 +141,9 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
   const [editingFolder, setEditingFolder] = useState<string | null>(null);
   const [editingFolderName, setEditingFolderName] = useState('');
   const [folderNames, setFolderNames] = useState<Record<string, string>>({});
+  const [openFolderMenu, setOpenFolderMenu] = useState<string | null>(null);
+  const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
+  const [isDeletingFolder, setIsDeletingFolder] = useState(false);
 
   // Carregar nomes de pastas do localStorage
   useEffect(() => {
@@ -248,6 +251,7 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
           .from('gbp_oficios')
           .select('*, gbp_indicado:indicado_uid(nome)')
           .eq('empresa_uid', company.uid)
+          .or('oculto.is.null,oculto.eq.false')
           .order('created_at', { ascending: false });
 
         // Aplica o filtro oficio_existente de acordo com o modo de visualização
@@ -1028,9 +1032,10 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
     if (!oficioToDelete) return;
 
     try {
+      // Soft-delete: marca como oculto em vez de remover do banco (reversível)
       const { error } = await supabaseClient
         .from('gbp_oficios')
-        .delete()
+        .update({ oculto: true })
         .eq('uid', oficioToDelete);
 
       if (error) throw error;
@@ -1039,10 +1044,85 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
       setOficiosCache(oficiosCache.filter(oficio => oficio.uid !== oficioToDelete));
       setIsDeleteModalOpen(false);
       setOficioToDelete(null);
-      toast.success('Ofício excluído com sucesso');
+      toast.success('Ofício ocultado com sucesso');
     } catch (error) {
-      console.error('Erro ao excluir ofício:', error);
-      toast.error('Erro ao excluir ofício');
+      console.error('Erro ao ocultar ofício:', error);
+      toast.error('Erro ao ocultar ofício');
+    }
+  };
+
+  const handleDeleteFolder = async () => {
+    if (!folderToDelete) return;
+
+    setIsDeletingFolder(true);
+    try {
+      // Mesma lógica de agrupamento da view: ano vem do numero_oficio ou do created_at
+      const ano = folderToDelete;
+      const uidsDaPasta = oficiosCache
+        .filter(oficio => {
+          const anoOficio = oficio.numero_oficio.split('/')[1] || new Date(oficio.created_at).getFullYear().toString();
+          return anoOficio === ano;
+        })
+        .map(oficio => oficio.uid);
+
+      if (uidsDaPasta.length === 0) {
+        toast.info('Nenhum ofício encontrado nesta pasta');
+        setFolderToDelete(null);
+        return;
+      }
+
+      // Soft-delete: marca todos como ocultos (reversível via banco)
+      const { error } = await supabaseClient
+        .from('gbp_oficios')
+        .update({ oculto: true })
+        .in('uid', uidsDaPasta);
+
+      if (error) throw error;
+
+      const uidsSet = new Set(uidsDaPasta);
+      setOficiosCache(prev => prev.filter(oficio => !uidsSet.has(oficio.uid)));
+      setDisplayedOficios(prev => prev.filter(oficio => !uidsSet.has(oficio.uid)));
+
+      // Remove o nome personalizado da pasta, se existir
+      const nomePastaRemovido = folderNames[ano] || null;
+      localStorage.removeItem(`folder_name_${ano}`);
+      setFolderNames(prev => {
+        const next = { ...prev };
+        delete next[ano];
+        return next;
+      });
+
+      setFolderToDelete(null);
+      toast.success(`Pasta "${nomePastaRemovido || ano}" ocultada com ${uidsDaPasta.length} ofício(s)`, {
+        autoClose: 8000,
+        closeOnClick: false,
+        action: {
+          label: 'Desfazer',
+          onClick: async () => {
+            try {
+              const { error: undoError } = await supabaseClient
+                .from('gbp_oficios')
+                .update({ oculto: false })
+                .in('uid', uidsDaPasta);
+              if (undoError) throw undoError;
+              // Restaura o nome personalizado da pasta
+              if (nomePastaRemovido) {
+                localStorage.setItem(`folder_name_${ano}`, nomePastaRemovido);
+              }
+              // Recarrega a lista para trazer os ofícios de volta
+              window.location.reload();
+            } catch (e) {
+              console.error('Erro ao desfazer ocultação:', e);
+              toast.error('Erro ao desfazer');
+            }
+          },
+        },
+      });
+    } catch (error) {
+      console.error('Erro ao excluir pasta:', error);
+      toast.error('Erro ao excluir pasta');
+    } finally {
+      setIsDeletingFolder(false);
     }
   };
 
@@ -1774,16 +1854,16 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
                 ))}
               </div>
             ) : (
-              <div className="flex flex-wrap gap-4 p-4 h-[calc(100vh-10rem)] overflow-y-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-1.5 sm:gap-2 px-1.5 sm:px-2 pb-1.5 sm:pb-2 pt-0 h-[calc(100vh-10rem)] overflow-y-auto">
                 {/* Botão de Nova Pasta */}
-                <div className="flex-[0_0_auto] min-w-[160px] max-w-[200px]">
+                <div className="w-full">
                   <button
                     onClick={() => setShowNewFolderModal(true)}
                     className="w-full text-left group"
                   >
-                    <div className="flex flex-col items-center p-3 hover:bg-blue-50 rounded-lg transition-all border-2 border-dashed border-gray-300 hover:border-blue-400">
+                    <div className="flex flex-col items-center p-1.5 sm:p-2 hover:bg-blue-50 rounded-lg transition-all border-2 border-dashed border-gray-300 hover:border-blue-400">
                       <div className="relative">
-                        <svg className="w-16 h-16 text-gray-300 group-hover:text-gray-400 mb-2 transition-colors" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <svg className="w-12 h-12 sm:w-16 sm:h-16 text-gray-300 group-hover:text-gray-400 mb-1 sm:mb-2 transition-colors" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                           <path
                             d="M2 6C2 4.89543 2.89543 4 4 4H9L11 6H20C21.1046 6 22 6.89543 22 8V18C22 19.1046 21.1046 20 20 20H4C2.89543 20 2 19.1046 2 18V6Z"
                             fill="currentColor"
@@ -1809,7 +1889,7 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
                 )
                 .sort(([anoA], [anoB]) => Number(anoB) - Number(anoA))
                 .map(([ano, oficios]) => (
-                  <div key={ano} className="flex-[0_0_auto] min-w-[160px] max-w-[200px] group">
+                  <div key={ano} className="w-full group">
                     <div className="relative">
                       <button
                         onClick={() => {
@@ -1819,8 +1899,8 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
                         }}
                         className="w-full text-left"
                       >
-                        <div className="flex flex-col items-center p-3 hover:bg-gray-50 rounded transition-colors">
-                          <svg className="w-16 h-16 text-yellow-400 mb-2" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <div className="flex flex-col items-center p-1.5 sm:p-2 hover:bg-gray-50 rounded transition-colors">
+                          <svg className="w-12 h-12 sm:w-16 sm:h-16 text-yellow-400 mb-0.5 sm:mb-1" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path
                               d="M2 6C2 4.89543 2.89543 4 4 4H9L11 6H20C21.1046 6 22 6.89543 22 8V18C22 19.1046 21.1046 20 20 20H4C2.89543 20 2 19.1046 2 18V6Z"
                               fill="currentColor"
@@ -1851,7 +1931,7 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
                                 className="text-lg font-medium text-gray-900 bg-white border border-blue-500 rounded px-2 py-1 text-center focus:outline-none focus:ring-2 focus:ring-blue-500 w-full"
                               />
                             ) : (
-                              <span className="text-lg font-medium text-gray-900">
+                              <span className="text-sm sm:text-lg font-medium text-gray-900 truncate max-w-full">
                                 {folderNames[ano] || ano}
                               </span>
                             )}
@@ -1861,18 +1941,55 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
                           </div>
                         </div>
                       </button>
-                      {/* Botão de editar - sempre visível */}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingFolder(ano);
-                          setEditingFolderName(folderNames[ano] || ano);
-                        }}
-                        className="absolute top-2 right-2 p-1.5 bg-white rounded-full shadow-sm hover:bg-gray-100 transition-colors"
-                        title="Renomear pasta"
-                      >
-                        <Pencil className="h-3.5 w-3.5 text-gray-600" />
-                      </button>
+                      {/* Menu de ações da pasta (3 pontos) */}
+                      <div className="absolute top-2 right-2">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenFolderMenu(openFolderMenu === ano ? null : ano);
+                          }}
+                          className="p-1.5 bg-white rounded-full shadow-sm hover:bg-gray-100 transition-colors"
+                          title="Ações da pasta"
+                        >
+                          <MoreVertical className="h-3.5 w-3.5 text-gray-600" />
+                        </button>
+                        {openFolderMenu === ano && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-40"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenFolderMenu(null);
+                              }}
+                            />
+                            <div className="absolute right-0 top-full mt-1 w-40 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50 overflow-hidden">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenFolderMenu(null);
+                                  setEditingFolder(ano);
+                                  setEditingFolderName(folderNames[ano] || ano);
+                                }}
+                                className="w-full text-left px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2"
+                              >
+                                <Pencil className="w-4 h-4 text-gray-500" />
+                                <span>Renomear pasta</span>
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenFolderMenu(null);
+                                  setFolderToDelete(ano);
+                                }}
+                                className="w-full text-left px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center gap-2"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                                <span>Excluir pasta</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -2304,7 +2421,7 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
               Confirmar Exclusão
             </h3>
             <p className="text-gray-600 dark:text-gray-400 mb-6">
-              Tem certeza que deseja excluir este ofício? Esta ação não pode ser desfeita.
+              O ofício será ocultado da lista, mas permanecerá salvo no banco de dados.
             </p>
             <div className="flex justify-end gap-3">
               <button
@@ -2322,6 +2439,45 @@ export default function OficiosPage({ itemsPerPage = 9 }: OficiosPageProps) {
                 className="px-4 py-2 text-sm text-white bg-red-600 rounded-lg hover:bg-red-700"
               >
                 Excluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Exclusão de Pasta */}
+      {folderToDelete && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-sm w-full mx-4">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2 bg-red-100 dark:bg-red-900/30 rounded-full">
+                <Trash2 className="w-5 h-5 text-red-600 dark:text-red-400" />
+              </div>
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                Excluir pasta
+              </h3>
+            </div>
+            <p className="text-gray-600 dark:text-gray-400 mb-2">
+              Tem certeza que deseja excluir a pasta <strong>{folderNames[folderToDelete] || folderToDelete}</strong>?
+            </p>
+            <p className="text-sm text-red-600 dark:text-red-400 mb-6">
+              Todos os ofícios desta pasta serão excluídos permanentemente. Esta ação não pode ser desfeita.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setFolderToDelete(null)}
+                className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
+                disabled={isDeletingFolder}
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleDeleteFolder}
+                disabled={isDeletingFolder}
+                className="px-4 py-2 text-sm text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                {isDeletingFolder && <Loader2 className="w-4 h-4 animate-spin" />}
+                Excluir pasta
               </button>
             </div>
           </div>

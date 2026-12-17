@@ -8,7 +8,6 @@ import { useState, useEffect } from 'react';
 import { AttendanceFilters, AttendanceFilters as IAttendanceFilters } from './components/AttendanceFilters';
 import { useAtendimentos } from '../../hooks/useAtendimentos';
 import { useCompanyStore } from '../../store/useCompanyStore';
-import { Clock, CheckCircle, AlertCircle } from 'lucide-react';
 import { AttendanceTable } from './components/AttendanceTable';
 import { useNavigate } from 'react-router-dom';
 import { useCategories } from '../../hooks/useCategories';
@@ -16,7 +15,7 @@ import { NestedCategoryDropdown } from '../../components/NestedCategoryDropdown'
 import { carregarFotosAtendimentos, desenharBlocoAtendimento, estimarAlturaBloco } from '../../utils/atendimentoPdf';
 import { useToast } from '../../hooks/useToast';
 
-type AtendimentoStatus = 'Pendente' | 'Em Andamento' | 'Concluído';
+type AtendimentoStatus = 'Pendente' | 'Em Andamento' | 'Concluído' | 'Cancelado';
 
 export function AttendanceList() {
   const { company } = useCompanyStore();
@@ -331,7 +330,8 @@ export function AttendanceList() {
     total: atendimentos.length,
     pendentes: atendimentos.filter(a => a.status === 'Pendente').length,
     emAndamento: atendimentos.filter(a => a.status === 'Em Andamento').length,
-    concluidos: atendimentos.filter(a => a.status === 'Concluído').length
+    concluidos: atendimentos.filter(a => a.status === 'Concluído').length,
+    cancelados: atendimentos.filter(a => a.status === 'Cancelado').length
   };
 
   return (
@@ -350,9 +350,6 @@ export function AttendanceList() {
 
                 <div>
                   <h1 className="text-2xl font-semibold text-gray-900 dark:text-white">Atendimentos</h1>
-                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    Gerencie todos os atendimentos
-                  </p>
                 </div>
               </div>
               <div className="hidden md:flex items-center gap-2">
@@ -426,86 +423,33 @@ export function AttendanceList() {
 
         <div className="px-2 sm:px-5 pb-4">
 
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3 lg:gap-4 cursor-pointer">
-          <div 
-            onClick={() => setStatusFilter('all')} 
-            className={`bg-white dark:bg-gray-800 p-4 sm:p-4 lg:p-6 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${statusFilter === 'all' ? 'ring-2 ring-blue-500' : ''}`}
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600 dark:text-gray-400">Total</p>
-                <p className="text-2xl sm:text-xl lg:text-2xl font-semibold mt-1 sm:mt-1 lg:mt-2">{statusCounts.total}</p>
-              </div>
-              <div className="flex-shrink-0 ml-3 sm:ml-2">
-                <div className="w-12 h-12 sm:w-10 sm:h-10 lg:w-12 lg:h-12 bg-blue-100 dark:bg-blue-900/20 rounded-full flex items-center justify-center">
-                  <AlertCircle className="w-6 h-6 sm:w-5 sm:h-5 lg:w-6 lg:h-6 text-blue-600 dark:text-blue-400" />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3 cursor-pointer">
+          {[
+            { key: 'all', label: 'Total', count: statusCounts.total, ring: 'ring-blue-500', textColor: 'text-blue-600 dark:text-blue-400', bar: 'bg-blue-600', pct: 100 },
+            { key: 'Pendente', label: 'Pendentes', count: statusCounts.pendentes, ring: 'ring-yellow-500', textColor: 'text-yellow-600 dark:text-yellow-400', bar: 'bg-yellow-500', pct: (statusCounts.pendentes / statusCounts.total) * 100 },
+            { key: 'Em Andamento', label: 'Em Andamento', count: statusCounts.emAndamento, ring: 'ring-blue-500', textColor: 'text-blue-600 dark:text-blue-400', bar: 'bg-blue-500', pct: (statusCounts.emAndamento / statusCounts.total) * 100 },
+            { key: 'Concluído', label: 'Concluídos', count: statusCounts.concluidos, ring: 'ring-green-500', textColor: 'text-green-600 dark:text-green-400', bar: 'bg-green-500', pct: (statusCounts.concluidos / statusCounts.total) * 100 },
+            { key: 'Cancelado', label: 'Cancelados', count: statusCounts.cancelados, ring: 'ring-red-500', textColor: 'text-red-600 dark:text-red-400', bar: 'bg-red-500', pct: (statusCounts.cancelados / statusCounts.total) * 100 },
+          ].map(({ key, label, count, ring, textColor, bar, pct }, index) => (
+            <div
+              key={key}
+              onClick={() => setStatusFilter(key as AtendimentoStatus | 'all')}
+              className={`bg-white dark:bg-gray-800 px-3 py-2.5 sm:px-4 sm:py-3 rounded-lg border border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 hover:shadow-sm transition-all ${statusFilter === key ? `ring-2 ${ring} border-transparent` : ''} ${index === 0 ? 'col-span-2 sm:col-span-1' : ''}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] sm:text-xs font-medium text-gray-500 dark:text-gray-400 truncate">{label}</p>
                 </div>
+                <p className="flex-shrink-0 text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">{count}</p>
               </div>
-            </div>
-            <div className="mt-3 sm:mt-3 lg:mt-4 w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 sm:h-1.5 lg:h-2">
-              <div className="bg-blue-600 h-1.5 sm:h-1.5 lg:h-2 rounded-full" style={{ width: '100%' }} />
-            </div>
-          </div>
-
-          <div 
-            onClick={() => setStatusFilter('Pendente')} 
-            className={`bg-white dark:bg-gray-800 p-4 sm:p-4 lg:p-6 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${statusFilter === 'Pendente' ? 'ring-2 ring-yellow-500' : ''}`}
-          >
-            <div className="flex items-center">
-              <div className="flex-1 min-w-0">
-                <p className="text-xs sm:text-xs lg:text-sm font-medium text-gray-600 dark:text-gray-400 truncate">Pendentes</p>
-                <p className="text-2xl sm:text-xl lg:text-2xl font-semibold mt-1 sm:mt-1 lg:mt-2">{statusCounts.pendentes}</p>
-              </div>
-              <div className="flex-shrink-0 ml-3 sm:ml-2">
-                <div className="w-12 h-12 sm:w-10 sm:h-10 lg:w-12 lg:h-12 bg-yellow-100 dark:bg-yellow-900/20 rounded-full flex items-center justify-center">
-                  <Clock className="w-6 h-6 sm:w-5 sm:h-5 lg:w-6 lg:h-6 text-yellow-600 dark:text-yellow-400" />
+              <div className="mt-2 flex items-center gap-2">
+                <div className="h-1 flex-1 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
+                  <div className={`h-full ${bar} rounded-full transition-all`} style={{ width: `${Math.min(pct, 100)}%` }} />
                 </div>
+                <span className={`flex-shrink-0 text-[10px] sm:text-[11px] font-medium ${textColor}`}>{Math.round(pct)}%</span>
               </div>
             </div>
-            <div className="mt-3 sm:mt-3 lg:mt-4 w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 sm:h-1.5 lg:h-2">
-              <div className="bg-yellow-600 h-1.5 sm:h-1.5 lg:h-2 rounded-full" style={{ width: `${(statusCounts.pendentes / statusCounts.total) * 100}%` }} />
-            </div>
-          </div>
-
-          <div 
-            onClick={() => setStatusFilter('Em Andamento')} 
-            className={`bg-white dark:bg-gray-800 p-4 sm:p-4 lg:p-6 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${statusFilter === 'Em Andamento' ? 'ring-2 ring-blue-500' : ''}`}
-          >
-            <div className="flex items-center">
-              <div className="flex-1 min-w-0">
-                <p className="text-xs sm:text-xs lg:text-sm font-medium text-gray-600 dark:text-gray-400 truncate">Em Andamento</p>
-                <p className="text-2xl sm:text-xl lg:text-2xl font-semibold mt-1 sm:mt-1 lg:mt-2">{statusCounts.emAndamento}</p>
-              </div>
-              <div className="flex-shrink-0 ml-3 sm:ml-2">
-                <div className="w-12 h-12 sm:w-10 sm:h-10 lg:w-12 lg:h-12 bg-blue-100 dark:bg-blue-900/20 rounded-full flex items-center justify-center">
-                  <AlertCircle className="w-6 h-6 sm:w-5 sm:h-5 lg:w-6 lg:h-6 text-blue-600 dark:text-blue-400" />
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 sm:mt-3 lg:mt-4 w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 sm:h-1.5 lg:h-2">
-              <div className="bg-blue-600 h-1.5 sm:h-1.5 lg:h-2 rounded-full" style={{ width: `${(statusCounts.emAndamento / statusCounts.total) * 100}%` }} />
-            </div>
-          </div>
-
-          <div 
-            onClick={() => setStatusFilter('Concluído')} 
-            className={`bg-white dark:bg-gray-800 p-4 sm:p-4 lg:p-6 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${statusFilter === 'Concluído' ? 'ring-2 ring-green-500' : ''}`}
-          >
-            <div className="flex items-center">
-              <div className="flex-1 min-w-0">
-                <p className="text-xs sm:text-xs lg:text-sm font-medium text-gray-600 dark:text-gray-400 truncate">Concluídos</p>
-                <p className="text-2xl sm:text-xl lg:text-2xl font-semibold mt-1 sm:mt-1 lg:mt-2">{statusCounts.concluidos}</p>
-              </div>
-              <div className="flex-shrink-0 ml-3 sm:ml-2">
-                <div className="w-12 h-12 sm:w-10 sm:h-10 lg:w-12 lg:h-12 bg-green-100 dark:bg-green-900/20 rounded-full flex items-center justify-center">
-                  <CheckCircle className="w-6 h-6 sm:w-5 sm:h-5 lg:w-6 lg:h-6 text-green-600 dark:text-green-400" />
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 sm:mt-3 lg:mt-4 w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 sm:h-1.5 lg:h-2">
-              <div className="bg-green-600 h-1.5 sm:h-1.5 lg:h-2 rounded-full" style={{ width: `${(statusCounts.concluidos / statusCounts.total) * 100}%` }} />
-            </div>
-          </div>
+          ))}
         </div>
 
         {/* Filtros Rápidos */}
@@ -545,6 +489,7 @@ export function AttendanceList() {
                 <option value="Pendente">Pendentes</option>
                 <option value="Em Andamento">Em Andamento</option>
                 <option value="Concluído">Concluídos</option>
+                <option value="Cancelado">Cancelados</option>
               </select>
 
               <NestedCategoryDropdown
